@@ -1,13 +1,18 @@
-"""Cross-package process fixtures must receive Cargo's actual binary artifacts."""
+"""Check native discovery, fresh processes, test data and Cargo artifact paths."""
+from contextlib import redirect_stderr, redirect_stdout
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+
+import run_native_rust_tests as runner
 
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -97,6 +102,9 @@ if "--list" in sys.argv:
     sys.exit(0)
 case = sys.argv[1]
 assert sys.argv[2:] == ["--exact", "--include-ignored", "--test-threads=1"]
+with open("directories", "a") as stream:
+    print(os.environ["TMPDIR"], file=stream)
+Path(os.environ["TMPDIR"], "database").mkdir()
 if "MAKO_REQUIRE_PRODUCTION" in os.environ:
     assert os.getpgrp() == os.getpgid(os.getppid())
 with open("events", "a") as stream:
@@ -164,6 +172,10 @@ print(f"test result: ok. {count} passed; 0 failed; 0 ignored")
         for pid in [*pids, int((self.root / "child").read_text())]:
             with self.assertRaises(ProcessLookupError):
                 os.kill(pid, 0)
+        directories = (self.root / "directories").read_text().splitlines()
+        self.assertEqual(len(set(directories)), len(cases))
+        for name in directories:
+            self.assertFalse(Path(name).exists())
 
     def test_required_case_does_not_filter_or_repeat(self):
         result = self.run_tests(["x", "y"], "--require-case", "suite", "x")
@@ -207,3 +219,202 @@ print(f"test result: ok. {count} passed; 0 failed; 0 ignored")
         self.assertIn("no runnable native tests", empty.stderr)
         for jobs in ("0", "-1"):
             self.assertEqual(self.run_tests(["x"], "--jobs", jobs).returncode, 2)
+
+    def test_plan_requires_unfiltered_matching_build(self):
+        for args in (("--case", "x"), ("--lib",), ("--test", "suite"), ("--release",)):
+            self.assertEqual(self.run_tests(["x"], "--plan", "hooks", *args).returncode, 2)
+        wrong = self.run_tests(["x"], "--plan", "hooks")
+        self.assertEqual(wrong.returncode, 1)
+        self.assertIn("hooks inventory mismatch", wrong.stderr)
+        self.assertFalse((self.root / "events").exists())
+
+    def test_filter_cannot_hide_a_required_case(self):
+        self.assertEqual(self.run_tests(["ordinary", "hook"]).returncode, 0)
+        inventory = self.root / "cases.tsv"
+        inventory.write_text(runner.INVENTORY.read_text().splitlines()[0] + "\n"
+                             "suite::ordinary\tregular,hooks\tregular\tdisk-sync\t-\t-\n"
+                             "suite::hook\thooks\thooks\tdisk-lock\t-\t-\n")
+        args = ["runner", "--cargo", str(self.root / "cargo"), "--manifest", "Cargo.toml",
+                "--package", "mako-runtime", "--features", "logging,rocksdb-engine,test-hooks",
+                "--plan", "hooks", "--require-case", "suite", "ordinary"]
+        output, errors = io.StringIO(), io.StringIO()
+        with patch.object(runner, "INVENTORY", inventory), patch.object(sys, "argv", args), \
+                redirect_stdout(output), redirect_stderr(errors):
+            self.assertEqual(runner.main(), 1)
+        self.assertEqual(output.getvalue().splitlines(), ["PASS suite-abc::hook"])
+        self.assertIn("required case not found: suite::ordinary", errors.getvalue())
+
+    def test_explicit_release_selection_still_runs_debug_only_case(self):
+        key = next(key for key, p in runner.read_inventory(runner.INVENTORY).items()
+                   if "release" in p.available - p.run and p.storage == "tmpfs")
+        target, name = key.split("::", 1)
+        with patch.dict(os.environ, MAKO_TEST_TMPDIR=str(self.root / "missing")):
+            result = self.run_tests([name], "--release", "--case", name, target=target)
+        self.assertEqual(result.returncode, 0, result)
+        self.assertIn(f"PASS {target}-abc::{name}", result.stdout)
+        self.assertIn("using disk", result.stderr)
+        self.assertIn("fallback=1", result.stderr)
+
+
+class NativeInventory(unittest.TestCase):
+    def test_each_gate_preserves_its_union(self):
+        policies = runner.read_inventory(runner.INVENTORY)
+        for first, second in (("debug", "release"), ("regular", "hooks")):
+            gate = {first, second}
+            before = {k for k, p in policies.items() if p.available & gate}
+            after = {k for k, p in policies.items() if p.run & gate}
+            self.assertTrue(before)
+            self.assertEqual(before, after)
+        for target, name in runner.SERIAL:
+            policy = policies[f"{target}::{name}"]
+            if "release" in policy.available:
+                self.assertIn("release", policy.run)
+
+    def test_check_discovery_before_filtering(self):
+        a, b, c = [runner.Case("test", ".", "suite", name) for name in ("a", "b", "c")]
+        policies = {a.key: runner.Policy({"debug", "release"}, {"debug"}, "tmpfs"),
+                    b.key: runner.Policy({"debug", "release"}, {"debug", "release"}, "disk-lock")}
+        self.assertEqual(runner.select_plan([a, b], policies, "release"), [b])
+        for cases in ([b], [a, b, c], [a, a, b]):
+            with self.assertRaisesRegex(ValueError, "inventory mismatch"):
+                runner.select_plan(cases, policies, "release")
+
+    def test_reject_unknown_storage_missing_reasons_and_dropped_cases(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "cases.tsv"
+            header = runner.INVENTORY.read_text().splitlines()[0] + "\n"
+            valid = "suite::a\tdebug,release\tdebug\ttmpfs\t-\t-\n"
+            for row in ("debug,release\tdebug,release\ttmpfs\t-\t-",
+                        "regular,hooks\tregular,hooks\ttmpfs\t-\t-",
+                        "regular,hooks\thooks\ttmpfs\t-\t-",
+                        "debug,hooks\tdebug\ttmpfs\t-\t-",
+                        "debug\tdebug,release\ttmpfs\ttimer\t-",
+                        "debug\tdebug\tdsik\t-\t-"):
+                path.write_text(header + "suite::a\t" + row + "\n")
+                with self.assertRaises(ValueError):
+                    runner.read_inventory(path)
+            path.write_text(header + valid + valid)
+            with self.assertRaises(ValueError):
+                runner.read_inventory(path)
+
+
+class NativeTestData(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.ram = Path(temp.name) / "ram"
+        self.disk = Path(temp.name) / "disk"
+        self.ram.mkdir()
+        self.disk.mkdir()
+        self.env = {"MAKO_TEST_TMPDIR": str(self.ram), "TMPDIR": str(self.disk),
+                    "MAKO_TEST_TMPFS_MIB": "1024"}
+        self.a, self.b, self.c = [runner.Case("test", ".", "suite", name) for name in ("a", "b", "c")]
+        self.policies = {case.key: runner.Policy({"debug"}, {"debug"}, storage)
+                         for case, storage in [(self.a, "tmpfs"), (self.b, "tmpfs"), (self.c, "disk-lock")]}
+        fs = patch.object(runner, "filesystem", side_effect=lambda p: "tmpfs" if p == self.ram else "btrfs")
+        fs.start()
+        self.addCleanup(fs.stop)
+        self.space = SimpleNamespace(f_bavail=4096, f_frsize=runner.MIB)
+        stat = patch.object(os, "statvfs", return_value=self.space)
+        stat.start()
+        self.addCleanup(stat.stop)
+
+    def test_recheck_free_space_and_preserve_disk_cases(self):
+        with runner.TestData(self.env, self.policies) as data:
+            self.assertEqual(Path(data.start(self.a)).parent, data.ram)
+            self.space.f_bavail = 600
+            self.assertEqual(Path(data.start(self.b)).parent, self.disk)
+            data.finish(self.b)
+            self.space.f_bavail = 4096
+            self.assertEqual(Path(data.start(self.b)).parent, data.ram)
+            self.assertEqual(Path(data.start(self.c)).parent, self.disk)
+            self.assertEqual(data.peak_reserved, 1024 * runner.MIB)
+            self.assertEqual(data.counts["fallback"], 1)
+        self.assertEqual(list(self.ram.iterdir()) + list(self.disk.iterdir()), [])
+
+    def test_shared_budget_is_released_only_after_cleanup(self):
+        self.env["MAKO_TEST_TMPFS_MIB"] = "512"
+        with runner.TestData(self.env, self.policies) as data:
+            db = Path(data.start(self.a)) / "db"
+            db.write_bytes(b"x" * 8192)
+            os.link(db, db.with_suffix(".link"))
+            data.sample()
+            self.assertGreater(data.peak, 0)
+            self.assertEqual(data.peak, db.stat().st_blocks * 512)
+            self.assertEqual(Path(data.start(self.b)).parent, self.disk)
+            with runner.TestData(self.env, self.policies) as other:
+                self.assertEqual(Path(other.start(self.a)).parent, self.disk)
+            self.assertTrue(db.exists())
+            data.finish(self.a)
+            self.assertFalse(db.exists())
+            self.assertEqual(Path(data.start(self.a)).parent, data.ram)
+        self.assertEqual(list(self.ram.iterdir()) + list(self.disk.iterdir()), [])
+
+    def test_failure_saves_diagnostics_only(self):
+        with runner.TestData(self.env, self.policies) as data:
+            directory = Path(data.start(self.a))
+            (directory / "node.log").write_text("diagnostic")
+            (directory / "000009.log").write_text("WAL")
+            (directory / "db.sst").write_text("data")
+            (directory / "link.log").symlink_to(directory / "db.sst")
+            data.finish(self.a, failed=True)
+            self.assertFalse(directory.exists())
+        saved, = self.disk.iterdir()
+        self.assertEqual(list(saved.iterdir()), [saved / "node.log"])
+        self.assertEqual((saved / "node.log").read_text(), "diagnostic")
+
+    def test_diagnostic_failure_cannot_strand_another_database(self):
+        with patch.object(runner.shutil, "copy2", side_effect=OSError("disk full")), \
+                self.assertRaisesRegex(OSError, "disk full"):
+            with runner.TestData(self.env, self.policies) as data:
+                first = Path(data.start(self.a))
+                (first / "db.sst").touch()
+                second = Path(data.start(self.b))
+                (second / "node.log").touch()
+        self.assertFalse(first.exists() or second.exists())
+        self.assertEqual(list(self.ram.iterdir()), [])
+
+    def test_sampled_overrun_is_a_failure(self):
+        with self.assertRaisesRegex(RuntimeError, "exceeded"):
+            with runner.TestData(self.env, self.policies) as data:
+                data.start(self.a)
+                with patch.object(runner, "allocated_bytes", return_value=data.limit + 1):
+                    data.sample()
+        self.assertEqual(list(self.ram.iterdir()), [])
+
+    def test_zero_and_small_limits_never_run_large_cases_in_memory(self):
+        self.policies[self.a.key] = runner.Policy({"debug"}, {"debug"}, "large")
+        for limit in ("0", "1024"):
+            with runner.TestData(dict(self.env, MAKO_TEST_TMPFS_MIB=limit), self.policies) as data:
+                self.assertEqual(Path(data.start(self.a)).parent, self.disk)
+                self.assertEqual(data.counts["fallback"], 1)
+                self.assertEqual(data.peak_reserved, 0)
+        self.assertEqual(list(self.ram.iterdir()) + list(self.disk.iterdir()), [])
+
+    def test_replicated_databases_charge_all_their_preallocated_journals(self):
+        # This fixture allocates over 750 MiB even with tiny records.
+        group = runner.Case("test", ".", "group",
+                            "replica_installs_every_database_and_keeps_its_own_journal_on_failover")
+        self.policies[group.key] = runner.read_inventory(runner.INVENTORY)[group.key]
+        with runner.TestData(dict(self.env, MAKO_TEST_TMPFS_MIB="2048"), self.policies) as data:
+            self.assertEqual(Path(data.start(group)).parent, data.ram)
+            self.assertEqual(data.reserved, 1536 * runner.MIB)
+            self.assertEqual(Path(data.start(self.a)).parent, data.ram)
+            self.assertEqual(Path(data.start(self.b)).parent, self.disk)
+            self.assertEqual(data.peak_reserved, 2048 * runner.MIB)
+            data.finish(group)
+            self.assertEqual(data.reserved, 512 * runner.MIB)
+
+    def test_missing_disk_cannot_turn_a_durability_test_into_a_ram_test(self):
+        with patch.object(runner, "filesystem", return_value="tmpfs"):
+            with self.assertRaisesRegex(ValueError, "writable disk"):
+                runner.TestData(self.env, self.policies)
+
+    def test_invalid_limit_and_explicit_disk(self):
+        for invalid in ("-1", "5723", "invalid"):
+            with self.assertRaises(ValueError):
+                runner.TestData(dict(self.env, MAKO_TEST_TMPFS_MIB=invalid), self.policies)
+        self.env["MAKO_TEST_TMPDIR"] = str(self.disk)
+        with runner.TestData(self.env, self.policies) as data:
+            self.assertEqual(Path(data.start(self.a)).parent, self.disk)
+            self.assertEqual(data.counts["fallback"], 0)

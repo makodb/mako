@@ -31,7 +31,9 @@ quality() {
     cmake --build "$build" --parallel "$jobs" --target rust_native_quality
 }
 runtime() {
-    cmake --build "$build" --parallel "$jobs" --target \
+    # Durability cases and saved failure diagnostics share the build disk.
+    mkdir -p "$build/runs"
+    TMPDIR="${TMPDIR:-$(realpath "$build/runs")}" cmake --build "$build" --parallel "$jobs" --target \
         rust_runtime_tests rust_shard_integration_tests rust_runtime_release_tests
 }
 workloads() {

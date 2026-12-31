@@ -98,6 +98,15 @@ compose_cmd() {
     MAKO_COMPOSE_PROJECT="${COMPOSE_PROJECT_NAME}" docker compose "$@"
 }
 
+configure_ci_test_storage() {
+    # Docker otherwise gives the fresh-process runner only 64 MiB.
+    case "$1" in
+        replication|rocksdbTests|all|nativeRust|nativeRuntime|nativeShardingSmoke|clientServer)
+            DOCKER_SECURITY_OPTS+=(--shm-size=5120m -e MAKO_TEST_TMPDIR -e MAKO_TEST_TMPFS_MIB)
+            ;;
+    esac
+}
+
 ensure_image() {
     if ! docker image inspect "${IMAGE_NAME}" >/dev/null 2>&1; then
         echo -e "${YELLOW}Image '${IMAGE_NAME}' not found locally; building it first...${NC}"
@@ -677,6 +686,7 @@ case "$ACTION" in
         echo -e "${YELLOW}Running CI test '${CI_TEST}' in container with ${CI_JOBS} build jobs...${NC}"
         ensure_image
         normalize_script_build_ownership
+        configure_ci_test_storage "${CI_TEST}"
         case "${CI_TEST}" in
             replication|rocksdbTests)
                 docker run --rm "${DOCKER_SCRIPT_USER_OPTS[@]}" "${DOCKER_SECURITY_OPTS[@]}" \
@@ -826,6 +836,7 @@ case "$ACTION" in
         echo -e "${YELLOW}Running CI test '${CI_TEST}' (no rebuild)...${NC}"
         ensure_image
         normalize_script_build_ownership
+        configure_ci_test_storage "${CI_TEST}"
         docker run --rm "${DOCKER_SCRIPT_USER_OPTS[@]}" "${DOCKER_SECURITY_OPTS[@]}" "${DOCKER_ENV_OPTS[@]}" -e LD_LIBRARY_PATH=/workspace/build_docker -v "${WORKSPACE_ROOT}:/workspace" -w /workspace ${IMAGE_NAME} \
             bash -c "${DOCKER_CORE_ULIMIT_CMD}; BUILD_DIR=build_docker ./ci/ci.sh ${CI_TEST}"
         echo -e "${GREEN}CI test '${CI_TEST}' completed!${NC}"

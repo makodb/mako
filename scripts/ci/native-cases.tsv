@@ -1,0 +1,612 @@
+case	available	run	storage	release reason	hooks repeat reason
+admin::daemon_cli_inspection_saved_requests_conflicts_and_restart	debug,release,regular,hooks	debug,regular	disk-crash	-	-
+admin::daemon_cli_migration_wait_readonly_history_and_data_checkpoint	debug,release,regular,hooks	debug,release,regular	tmpfs	native migration callbacks	-
+admin::daemon_cli_replicated_follower_status_and_leader_failover	debug,release,regular,hooks	debug,release,regular	disk-crash	leader change during active operations	-
+admin::daemon_cli_scripts_watch_profiles_and_offline_validation	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+admin::history_config_and_wire_distinguish_default_zero_and_keep_all	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+admin::history_settings_from_config_and_live_admin_survive_restart	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+admin_production::interrupt_stops_watch_and_sigterm_preserves_manager_state	debug,release,regular,hooks	debug,release,regular	disk-sync	signal handling or native exit callback	-
+admin_production::metrics_remain_available_under_overload_and_shutdown_rejects_queued_mutations	debug,release,regular,hooks	debug,release,regular,hooks	disk-sync	admission under concurrent load	manager hook flag in overloaded metrics replies
+admin_production::repeated_admin_replay_checkpoint_restart_and_cold_restore_keep_exact_receipts	debug,release,regular,hooks	debug,regular	disk-crash	-	-
+admin_production::saved_requests_and_scripts_survive_output_path_collisions	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+admin_production::script_context_does_not_inherit_another_deployments_endpoint	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+benchmark_process::two_replicated_shards_run_native_tpcc_and_retain_committed_order_counts	debug,release	debug,release	large	parallel clients or workers	-
+client_process::native_gateway_cli_roundtrips_binary_values_and_session_contract	debug,release	debug,release	tmpfs	native RPC buffers and worker ownership	-
+client_process::redis_exec_is_atomic_across_shards_and_idle_clients_do_not_own_workers	debug,release	debug,release	tmpfs	parallel clients or workers	-
+client_process::redis_large_records_long_keys_and_large_atomic_batches	debug,release	debug,release	tmpfs	native RPC buffers and worker ownership	-
+client_process::the_cli_closes_its_session_at_the_end_of_its_input	debug,release	debug,release	tmpfs	native RPC buffers and worker ownership	-
+configuration::existing_topologies_and_raft_fragments_translate_to_reviewable_native_configuration	debug,release	debug	tmpfs	-	-
+configuration::native_cli_prints_converted_config_without_opening_listeners_or_storage	debug,release	debug	tmpfs	-	-
+configuration::native_executable_runs_two_colocated_shards_from_yaml_and_joins_workers	debug,release	debug,release	tmpfs	parallel clients or workers	-
+configuration::production_configuration_requires_local_or_replicated_log_and_volatile_is_explicit	debug,release	debug	tmpfs	-	-
+configuration::typed_yaml_anchors_parse_and_invalid_topologies_are_rejected_before_startup	debug,release	debug	tmpfs	-	-
+coordinator::a_busy_discovery_health_snapshot_does_not_refuse_an_authoritative_completion	debug,release	debug	tmpfs	-	-
+coordinator::a_retryable_read_error_cannot_hide_an_unconfirmed_abort	debug,release	debug	tmpfs	-	-
+coordinator::failed_abort_is_reported_as_unknown_and_fences_the_client_immediately	debug,release	debug	tmpfs	-	-
+coordinator::global_lock_barrier_rejects_point_absence_and_scan_write_skew	debug,release	debug,release	tmpfs	parallel clients or workers	-
+coordinator::ignoring_a_remote_operation_error_cannot_commit_a_partial_local_body	debug,release	debug,release	tmpfs	native RPC buffers and worker ownership	-
+coordinator::native_coordinator_commits_across_shards_and_releases_remote_body_errors	debug,release	debug,release	tmpfs	native RPC buffers and worker ownership	-
+coordinator::only_a_standalone_scan_restarts_after_a_lost_page	debug,release	debug	tmpfs	-	-
+coordinator::quiet_read_still_validates_points_absence_and_scan_predicates	debug,release	debug,release	tmpfs	parallel clients or workers	-
+coordinator::standalone_scan_confirms_an_interrupted_release_before_retrying	debug,release	debug	tmpfs	-	-
+coordinator::standalone_scan_stays_fenced_if_release_cannot_be_confirmed	debug,release	debug	tmpfs	-	-
+durable_migration::local_masstree_to_rocks_migration_recovers_without_row_mirror	debug,release	debug,release	disk-crash	native migration callbacks	-
+durable_migration::local_rocks_migration_recovers_checkpointed_ownership_and_lazy_tables	debug,release,regular,hooks	debug,release,regular,hooks	disk-crash	native migration callbacks	migration vote pause point
+durable_migration::local_rocks_migration_recovers_interrupted_prepare_copy_decision_and_cleanup	hooks	hooks	disk-crash	-	-
+durable_migration::local_rocks_to_masstree_migration_recovers_without_row_mirror	debug,release	debug,release	disk-crash	native migration callbacks	-
+durable_migration::replicated_mixed_engines_migrate_after_control_leader_failover	debug,release	debug,release	disk-crash	native migration callbacks	-
+durable_migration::replicated_rocks_migration_recovers_control_after_both_leaders_fail	debug,release,regular,hooks	debug,release,regular,hooks	disk-crash	native migration callbacks	migration vote pause point
+durable_migration::replicated_rocks_migration_resumes_copy_and_saved_commit_after_leader_crashes	hooks	hooks	disk-crash	-	-
+embedded_replication::embedded_applications_survive_election_quorum_loss_and_membership_changes	debug,release,regular	debug,release,regular	disk-crash	leader change during active operations	-
+embedded_replication::linked_replica_child	debug,release,regular	debug,regular	disk-crash	-	-
+embedded_replication::live_history_follows_leadership_and_preserves_unspecified_local_defaults	debug,release,regular	debug,release,regular	disk-crash	leader change during active operations	-
+embedded_replication::replicated_history_survives_election_and_restart	debug,release,regular	debug,release,regular	disk-crash	leader change during active operations	-
+engine_checkpoint::checkpoint_covers_saved_complete_before_affine_install	debug,release	debug,release	tmpfs	apply or install races with publication	-
+engine_checkpoint::corrupt_engine_checkpoint_is_rejected_before_admission	debug,release	debug	tmpfs	-	-
+engine_checkpoint::local_checkpoint_replays_suffix_and_tombstones_from_rocks_base	debug,release	debug	tmpfs	-	-
+gateway::forwarded_gateway_resolves_lost_reply_without_replaying_effect	debug,release	debug,release	tmpfs	quorum, retry or RPC deadline	-
+gateway::native_gateway_retains_mutation_result_bits_and_exact_read_bytes	debug,release	debug,release	tmpfs	native RPC buffers and worker ownership	-
+gateway::unknown_gateway_commit_is_not_reexecuted_or_reported_as_an_abort	debug,release	debug,release	tmpfs	native RPC buffers and worker ownership	-
+gateway_protocol::cases::a_resumed_gateway_key_cannot_fall_back_to_a_bare_identity	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+gateway_protocol::cases::gateway_loss_preserves_original_intent_until_exact_receipt_arrives	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+gateway_protocol::cases::grouped_get_fails_once_and_does_not_replay_its_group	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+gateway_protocol::cases::lost_read_exhausts_one_deadline_and_leaves_the_next_number_free	debug,release,regular,hooks	debug,release,regular	tmpfs	quorum, retry or RPC deadline	-
+gateway_protocol::cases::proven_directory_survives_loss_of_the_original_gateway_seed	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+gateway_protocol::cases::session_open_discovery_and_delivery_share_one_gateway_deadline	debug,release,regular,hooks	debug,release,regular	tmpfs	quorum, retry or RPC deadline	-
+gateway_protocol::cases::standalone_get_can_retry_a_silent_session_resume_within_the_same_deadline	debug,release,regular,hooks	debug,release,regular	tmpfs	quorum, retry or RPC deadline	-
+gateway_protocol::cases::standalone_get_rediscovers_authority_and_reuses_the_unacknowledged_number	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+gateway_protocol::discovery_caps_new_addresses_and_ignores_cycles_and_foreign_hints	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+gateway_protocol::discovery_does_not_multiply_its_timeout_by_the_number_of_seeds	debug,release,regular,hooks	debug,release,regular	tmpfs	quorum, retry or RPC deadline	-
+gateway_protocol::discovery_reserves_time_for_the_next_seed_and_checks_the_proof_identity	debug,release,regular,hooks	debug,release,regular	tmpfs	quorum, retry or RPC deadline	-
+gateway_protocol::stale_leader_claim_needs_a_fresh_confirmation	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+group::a_single_voter_database_group_allocates_one_id_for_the_whole_catalog	debug,release,regular	debug,regular	tmpfs	-	-
+group::automatic_group_cuts_retain_active_and_idle_members	debug,release,regular	debug,release,regular	tmpfs	apply or install races with publication	-
+group::catalog_mismatch_or_missing_database_cannot_reset_the_group	debug,release,regular	debug,regular	tmpfs	-	-
+group::concurrent_streams_replay_before_the_first_checkpoint	debug,release,regular	debug,release,regular	tmpfs	parallel clients or workers	-
+group::handles_share_their_own_database_only	debug,release,regular	debug,regular	tmpfs	-	-
+group::history::independent_windows_pins_and_idle_member_survive_shared_checkpoint	debug,release,regular	debug,release,regular	tmpfs	clock, lease or expiry behavior	-
+group::history::new_replica_installs_member_floors_and_ordinary_suffix_then_reopens	debug,release,regular	debug,regular	large	-	-
+group::history::new_replica_reopens_mixed_members_with_independent_history	debug,release	debug,release	large	native row, iterator or comparator boundary	-
+group::history::recover_masstree_advance_at_each_durability_step	debug,release	debug,release	disk-crash	clock, lease or expiry behavior	-
+group::history::recover_routed_advance_at_each_durability_step	debug,release,regular	debug,release,regular	disk-crash	clock, lease or expiry behavior	-
+group::one_checkpoint_recovers_active_and_idle_databases_after_process_exit	debug,release,regular	debug,regular	disk-crash	-	-
+group::replica_installs_every_database_and_keeps_its_own_journal_on_failover	debug,release,regular	debug,release,regular	large	leader change during active operations	-
+group::single_server_orders_the_open_setting_then_persists_live_changes	debug,release,regular	debug,release,regular	tmpfs	clock, lease or expiry behavior	-
+group::the_group_timer_expires_idle_sessions_in_the_right_database	debug,release,regular	debug,release,regular	tmpfs	clock, lease or expiry behavior	-
+growth::a_database_created_without_addresses_can_name_them_before_its_first_learner	debug,release,regular	debug,regular	tmpfs	-	-
+growth::a_database_group_of_one_can_move_but_not_grow	debug,release,regular	debug,regular	tmpfs	-	-
+growth::a_founder_removed_while_offline_does_not_resume_single_voter_authority	debug,release,regular	debug,release,regular	tmpfs	leader change during active operations	-
+growth::a_learner_removed_while_offline_can_reopen_but_cannot_serve	debug,release,regular	debug,regular	tmpfs	-	-
+growth::a_numbered_insert_survives_continuous_cuts_and_both_promotions	debug,release,regular	debug,release,regular	tmpfs	apply or install races with publication	-
+growth::a_removed_server_is_told_that_it_needs_an_empty_directory	debug,release,regular	debug,regular	tmpfs	-	-
+growth::a_server_that_is_alone_reopens_at_a_new_address_across_a_crash	debug,release,regular	debug,regular	disk-crash	-	-
+growth::a_shared_journal_learner_needs_an_image_of_the_same_catalog	debug,release,regular	debug,regular	tmpfs	-	-
+growth::a_trimmed_singleton_can_grow_and_cannot_revert_to_direct_after_removal	debug,release,regular	debug,release,regular	tmpfs	leader change during active operations	-
+growth::a_waiter_during_the_first_add_counts_toward_the_transaction_limit	debug,release,regular	debug,release,regular	tmpfs	admission under concurrent load	-
+growth::adopted_learner_restarts_during_each_stage_of_snapshot_installation	debug,release,regular	debug,release,regular	disk-crash	apply or install races with publication	-
+growth::adopted_rows_grow_during_writes_and_survive_founder_loss	debug,release,regular	debug,release,regular	tmpfs	handoff or promotion under writes	-
+growth::configured_singletons_resolve_their_own_group_on_creation_and_reopen	debug,release,regular	debug,regular	tmpfs	-	-
+growth::duplicate_founder_addresses_are_refused_before_the_first_add	debug,release,regular	debug,regular	tmpfs	-	-
+growth::every_version_and_commit_time_matches_after_growth_failover_and_reopen	debug,release,regular	debug,release,regular	tmpfs	handoff or promotion under writes	-
+growth::first_learner_preserves_snapshots_at_exact_checkpoint_tip	debug,release,regular	debug,regular	tmpfs	-	-
+growth::first_learner_waits_for_a_historical_read_already_in_progress	debug,release,regular	debug,release,regular	tmpfs	apply or install races with publication	-
+growth::gateway_with_one_old_seed_finds_a_leader_added_after_that_seed	debug,release,regular	debug,regular	tmpfs	-	-
+growth::handoff_waits_for_existing_transactions_and_respects_deadlines	debug,release,regular	debug,release,regular	tmpfs	quorum, retry or RPC deadline	-
+growth::identical_singleton_bootstrap_labels_allocate_different_groups	debug,release,regular	debug,regular	tmpfs	-	-
+growth::invalid_membership_is_final_on_the_first_and_subsequent_adds	debug,release,regular	debug,regular	tmpfs	-	-
+growth::learner_and_isolated_leader_stop_reporting_healthy_after_contact_expires	debug,release,regular	debug,release,regular	tmpfs	leader change during active operations	-
+growth::masstree_handoff_preserves_snapshots_at_exact_checkpoint_tip	debug,release	debug,release	tmpfs	native row, iterator or comparator boundary	-
+growth::open_sessions_follow_the_direct_log_to_an_empty_server	debug,release,regular	debug,regular	tmpfs	-	-
+growth::plain_open_keeps_live_limits_and_waits_for_each_promotion_during_growth_to_five	debug,release,regular	debug,release,regular	large	handoff or promotion under writes	-
+growth::refused_first_add_can_retry_the_same_peer_after_reopening_on_another_socket	debug,release,regular	debug,regular	tmpfs	-	-
+growth::retained::masstree_replicas_agree_after_cleanup_truncation_and_restart	debug,release	debug,release	tmpfs	apply or install races with publication	-
+growth::retained::numbered_retries_survive_cleanup_truncation_and_restart	debug,release,regular	debug,release,regular	tmpfs	apply or install races with publication	-
+growth::retained::resumed_founder_preserves_numbered_retries_through_cleanup_and_restart	debug,release,regular	debug,release,regular	disk-crash	apply or install races with publication	-
+growth::retained::stop_first_publication	debug,release,regular	debug,regular	disk-crash	-	-
+growth::singleton_grows_during_writes_and_survives_founder_loss	debug,release,regular	debug,release,regular	tmpfs	handoff or promotion under writes	-
+growth::stopped_child	debug,release,regular	debug,regular	disk-crash	-	-
+growth::stops_across_direct_add_and_election_preserve_the_same_log	debug,release,regular	debug,regular	disk-crash	-	-
+growth::wrong_group_and_nonempty_learner_cannot_acquire_the_log	debug,release,regular	debug,regular	tmpfs	-	-
+journal::a_stopped_backup_can_omit_only_the_empty_controller_lock_on_reopen	debug,release,regular	debug,regular	disk-lock	-	-
+journal::a_stopped_restore_resumes_the_original_voter_and_transaction_history	debug,release,regular	debug,regular	tmpfs	-	-
+journal::an_uncommitted_raft_tail_cannot_cover_applied_data	debug,release,regular	debug,regular	tmpfs	-	-
+journal::bootstrap::a_foreign_allocation_cannot_create_the_first_group_member	debug,release,regular	debug,regular	disk-crash	-	-
+journal::bootstrap::a_foreign_allocation_cannot_select_a_private_generation	debug,release,regular	debug,regular	disk-crash	-	-
+journal::bootstrap::a_group_member_cannot_finish_creation_as_a_standalone_database	debug,release,regular	debug,regular	disk-crash	-	-
+journal::bootstrap::a_pending_journal_cannot_be_redirected_by_its_parent	debug,release,regular	debug,regular	disk-crash	-	-
+journal::bootstrap::a_resumed_founder_finishes_publication_before_its_first_automatic_cut	debug,release,regular	debug,release,regular	disk-crash	apply or install races with publication	-
+journal::bootstrap::accelerated_first_receipt_survives_switch_to_direct_storage	debug,release	debug,release	disk-crash	native row, iterator or comparator boundary	-
+journal::bootstrap::adoption_restarts_after_move_and_partial_batches	debug,release,regular	debug,regular	disk-crash	-	-
+journal::bootstrap::allocation_must_match_the_record_before_any_native_reopen	debug,release,regular	debug,regular	disk-crash	-	-
+journal::bootstrap::child	debug,release,regular	debug,release,regular	disk-crash	signal handling or native exit callback	-
+journal::bootstrap::committed_first_entry_survives_opening_again	debug,release,regular	debug,regular	disk-crash	-	-
+journal::bootstrap::creation_pins_journal_and_logical_schema_before_publication	debug,release,regular	debug,regular	disk-crash	-	-
+journal::bootstrap::data_publications_restart_at_each_cut	debug,release,regular	debug,release,regular	disk-crash	signal handling or native exit callback	-
+journal::bootstrap::even_identical_founder_receipts_cannot_substitute_for_the_original_journal	debug,release,regular	debug,regular	disk-crash	-	-
+journal::bootstrap::first_entry_means_exactly_one_committed_founding_noop	debug,release,regular	debug,regular	disk-crash	-	-
+journal::bootstrap::foreign_database_in_a_staging_directory_survives_creation_and_retry	debug,release,regular	debug,regular	disk-crash	-	-
+journal::bootstrap::founding_voter_resumes_before_readdress	debug,release,regular	debug,regular	disk-crash	-	-
+journal::bootstrap::group_records_member_ids_before_selecting_any_member	debug,release,regular	debug,regular	disk-crash	-	-
+journal::bootstrap::history::a_settings_only_entry_is_already_beyond_creation	debug,release,regular	debug,regular	disk-crash	-	-
+journal::bootstrap::history::adopted_families_across_the_move_and_seed_batches	debug,release,regular	debug,regular	disk-crash	-	-
+journal::bootstrap::history::controller_and_intent	debug,release,regular	debug,regular	disk-crash	-	-
+journal::bootstrap::history::founding_entry_and_completion	debug,release,regular	debug,regular	disk-crash	-	-
+journal::bootstrap::history::journal_allocation	debug,release,regular	debug,regular	disk-crash	-	-
+journal::bootstrap::history::journal_publication	debug,release,regular	debug,regular	disk-crash	-	-
+journal::bootstrap::history::pinning_the_journal_rewrites_the_creation_record	debug,release,regular	debug,regular	disk-crash	-	-
+journal::bootstrap::history::private_generation	debug,release,regular	debug,regular	disk-crash	-	-
+journal::bootstrap::history::private_generations_cannot_contain_history_or_import_pages	debug,release,regular	debug,regular	disk-crash	-	-
+journal::bootstrap::history::selector_and_schema	debug,release,regular	debug,regular	disk-crash	-	-
+journal::bootstrap::interrupted_founder_keeps_its_ids_and_layout_through_growth	debug,release,regular	debug,regular	disk-crash	-	-
+journal::bootstrap::interrupted_generation_cannot_lose_its_format_or_id_and_publish	debug,release,regular	debug,regular	disk-crash	-	-
+journal::bootstrap::journal_publications_restart_at_each_cut	debug,release,regular	debug,regular	disk-crash	-	-
+journal::bootstrap::learner_and_preconfigured_voter_finish_before_raft_writes	debug,release,regular	debug,regular	disk-crash	-	-
+journal::bootstrap::learner_settings_survive_data_and_journal_renames	debug,release,regular	debug,regular	disk-crash	-	-
+journal::bootstrap::marker_never_authorizes_replaying_real_data_or_a_foreign_first_entry	debug,release,regular	debug,regular	disk-crash	-	-
+journal::bootstrap::no_missing_authority_even_with_a_pending_receipt	debug,release,regular	debug,regular	disk-crash	-	-
+journal::bootstrap::only_a_private_stage_of_this_database_can_be_discarded	debug,release,regular	debug,regular	disk-crash	-	-
+journal::bootstrap::own_staging_root_does_not_own_a_foreign_native_base	debug,release,regular	debug,regular	disk-crash	-	-
+journal::bootstrap::pending_creation_requires_an_intact_data_wal	debug,release,regular	debug,regular	disk-crash	-	-
+journal::bootstrap::pending_founder_cannot_adopt_another_allocation	debug,release,regular	debug,regular	disk-crash	-	-
+journal::bootstrap::pending_group_checks_every_row_layout_before_opening_any_member	debug,release,regular	debug,regular	disk-crash	-	-
+journal::bootstrap::pending_group_must_match_its_catalog_and_journal	debug,release,regular	debug,regular	disk-crash	-	-
+journal::bootstrap::pending_learner_cannot_turn_into_a_voter	debug,release,regular	debug,regular	disk-crash	-	-
+journal::bootstrap::repeated_stops_finish_the_same_publications	debug,release,regular	debug,regular	disk-crash	-	-
+journal::bootstrap::shared_allocation_is_checked_before_any_member_is_reopened	debug,release,regular	debug,regular	disk-crash	-	-
+journal::bootstrap::shared_catalog_and_member_cuts_recover	debug,release,regular	debug,regular	disk-crash	-	-
+journal::bootstrap::shared_first_voter_finishes_its_manifest_before_readdress	debug,release,regular	debug,regular	disk-crash	-	-
+journal::bootstrap::shared_learner_resumes_each_partial_marker_removal	debug,release,regular	debug,regular	disk-crash	-	-
+journal::bootstrap::temporary_read_and_write_failures_leave_creation_retryable	debug,release,regular	debug,regular	disk-crash	-	-
+journal::changed_earlier_command_with_an_identical_last_entry_is_refused	debug,release,regular	debug,regular	tmpfs	-	-
+journal::checkpoint_ahead_of_selected_data_checks_overlap_then_installs_and_restarts	debug,release,regular	debug,regular	tmpfs	-	-
+journal::controller_busy_read_error_and_invalid_selector_are_distinct	debug,release,regular	debug,regular	disk-lock	-	-
+journal::corrupt_checkpoint_with_a_retained_head_is_refused_before_recovery	debug,release,regular	debug,regular	tmpfs	-	-
+journal::diverged_copies_match_ids_but_not_history	debug,release,regular	debug,regular	tmpfs	-	-
+journal::divergent_snapshot_settings_at_equal_checkpoint_positions_do_not_match	debug,release,regular	debug,regular	tmpfs	-	-
+journal::foreign_journal_shorter_equal_longer_and_empty	debug,release,regular	debug,regular	tmpfs	-	-
+journal::group_and_offline_inspection_preserve_lock_and_selector_errors	debug,release,regular	debug,regular	disk-lock	-	-
+journal::group_checks_all_databases_before_replay_or_checkpoint_publication	debug,release,regular	debug,regular	tmpfs	-	-
+journal::group_identity_refusals_leave_the_whole_directory_unchanged	debug,release,regular	debug,regular	tmpfs	-	-
+journal::group_only_uses_an_installation_that_can_advance_its_member	debug,release,regular	debug,regular	tmpfs	-	-
+journal::group_receipts_include_membership_before_and_after_trimming	debug,release,regular	debug,regular	tmpfs	-	-
+journal::history_cutoff_must_match_the_journal_before_writable_recovery	debug,release,regular	debug,release,regular	tmpfs	clock, lease or expiry behavior	-
+journal::identical_raft_elections_cannot_mask_the_last_application_command	debug,release,regular	debug,regular	tmpfs	-	-
+journal::idle_member_at_zero_still_has_an_owner	debug,release,regular	debug,regular	tmpfs	-	-
+journal::incomplete_journal_wal_discards_the_whole_last_batch	debug,release,regular	debug,regular	disk-wal	-	-
+journal::incomplete_working_wal_at_checkpoint_receipt_pruning_reopens	debug,release,regular	debug,regular	disk-wal	-	-
+journal::incomplete_working_wal_replays_only_with_its_own_journal	debug,release,regular	debug,regular	disk-wal	-	-
+journal::independent_raft_replicas_with_identical_bootstrap_cannot_swap_journals	debug,release,regular	debug,regular	tmpfs	-	-
+journal::installed_learner_checks_its_own_id_and_the_founders_origin_before_replay	debug,release,regular	debug,release,regular	tmpfs	apply or install races with publication	-
+journal::journal_link_checks_the_target_before_repairing_any_public_link	debug,release,regular	debug,regular	disk-link	-	-
+journal::journal_link_honors_the_target_lease_even_in_a_backup_without_a_lock_file	debug,release,regular	debug,regular	disk-lock	-	-
+journal::journal_placement_read_error_can_be_retried	debug,release,regular	debug,regular	tmpfs	-	-
+journal::keep_all_at_zero_is_bound_to_its_last_receipt_even_after_more_writes	debug,release,regular	debug,regular	tmpfs	-	-
+journal::linked_base_cannot_split_authority_from_its_journal	debug,release,regular	debug,regular	disk-link	-	-
+journal::membership_changes_are_receipted_before_and_after_trimming	debug,release,regular	debug,regular	tmpfs	-	-
+journal::middle_wal_damage_is_refused_before_writable_recovery	debug,release,regular	debug,regular	disk-wal	-	-
+journal::missing_identity_and_inconsistent_receipt_are_never_repaired_on_open	debug,release,regular	debug,regular	disk-crash	-	-
+journal::missing_internal_family_is_permanent_damage_before_writable_recovery	debug,release,regular	debug,regular	tmpfs	-	-
+journal::newer_checkpoint_must_cover_the_same_applied_history	debug,release,regular	debug,regular	tmpfs	-	-
+journal::offline_rebuild_rejects_a_fork_before_writing_source_or_destination	debug,release,regular	debug,regular	tmpfs	-	-
+journal::overwrites_and_deletes_reopen_after_clean_and_sudden_stops	debug,release,regular	debug,release,regular	disk-crash	signal handling or native exit callback	-
+journal::pending_install_must_match_the_selected_journal_image	debug,release,regular	debug,regular	tmpfs	-	-
+journal::repeated_identical_settings_do_not_hide_a_fork_in_a_single_or_shared_log	debug,release,regular	debug,release,regular	tmpfs	clock, lease or expiry behavior	-
+journal::retained::equal_final_history_commands_keep_their_real_predecessor_across_rebuild	debug,release,regular	debug,regular	tmpfs	-	-
+journal::retained::equal_position_restore_checks_rows_results_and_live_sessions_before_writing	debug,release,regular	debug,regular	tmpfs	-	-
+journal::retained::idle_group_member_and_its_unapplied_image_require_the_current_format	debug,release,regular	debug,regular	tmpfs	-	-
+journal::retained::matching_fingerprints_cannot_publish_a_different_staged_row	debug,release,regular	debug,regular	tmpfs	-	-
+journal::retained::offline_enrollment_checks_reconstructed_rows_after_a_committed_suffix	debug,release,regular	debug,regular	tmpfs	-	-
+journal::retained::old_data_or_authority_cannot_replay_a_committed_first_entry	debug,release,regular	debug,regular	disk-crash	-	-
+journal::retained_gap_before_an_intact_head_is_refused_before_writing	debug,release,regular	debug,regular	tmpfs	-	-
+journal::routed_history_cannot_hide_a_later_setting_or_change_members	debug,release,regular	debug,regular	tmpfs	-	-
+journal::stale_journal_refused_but_old_data_accepts_its_suffix	debug,release,regular	debug,regular	tmpfs	-	-
+journal::sudden_stop_child	debug,release,regular	debug,release,regular	disk-crash	signal handling or native exit callback	-
+journal::trimmed_entry_checked_against_the_journal_checkpoint	debug,release,regular	debug,regular	tmpfs	-	-
+log_contract::all_three_backends_obey_the_same_transaction_log_contract	debug,release	debug,release	disk-sync	native row, iterator or comparator boundary	-
+mako_rocksdb::replication::tests::learners_are_distinct_from_initial_voters_and_endpoints_are_unambiguous	debug,release,regular	debug,regular	tmpfs	-	-
+mako_rocksdb::replication::tests::options_keep_only_numeric_ipv4_addresses_in_standard_form	debug,release,regular	debug,regular	tmpfs	-	-
+mako_rocksdb::runtime::read_tests::a_changed_value_or_absence_rejects_the_entire_read	debug,release,regular	debug,regular	tmpfs	-	-
+mako_rocksdb::runtime::read_tests::a_delayed_leader_confirmation_can_retry_the_whole_read	debug,release,regular	debug,release,regular	large	leader change during active operations	-
+mako_rocksdb::runtime::read_tests::a_leader_outage_longer_than_the_read_deadline_does_not_cost_a_stream	debug,release,regular	debug,release,regular	tmpfs	quorum, retry or RPC deadline	-
+mako_rocksdb::runtime::read_tests::a_read_deadline_covers_waiting_for_stream_recovery	debug,release,regular	debug,release,regular	tmpfs	quorum, retry or RPC deadline	-
+mako_rocksdb::runtime::read_tests::embedded_reads_are_quiet_on_all_three_replicas	debug,release,regular	debug,regular	disk-sync	-	-
+mako_rocksdb::runtime::read_tests::embedded_reads_are_quiet_on_both_shards	debug,release,regular	debug,regular	disk-sync	-	-
+mako_rocksdb::runtime::read_tests::embedded_reads_are_quiet_on_one_server	debug,release,regular	debug,regular	disk-sync	-	-
+mako_rocksdb::runtime::read_tests::losing_a_majority_before_certification_never_delivers_the_buffered_read	debug,release,regular	debug,release,regular	tmpfs	leader change during active operations	-
+mako_rocksdb::runtime::read_tests::plain_reads_share_the_window_without_consuming_a_saved_result	debug,release,regular	debug,regular	tmpfs	-	-
+mako_rocksdb::runtime::read_tests::read_restarts_if_the_term_changes_before_certification	debug,release,regular	debug,release,regular	tmpfs	leader change during active operations	-
+mako_rocksdb::runtime::tests::failed_directory_iteration_is_an_io_error	debug,release,regular	debug,regular	tmpfs	-	-
+mako_rocksdb::runtime::tests::lost_commit_reply_fences_stream_and_resolves_saved_decision	debug,release,regular	debug,release,regular	tmpfs	parallel clients or workers	-
+mako_rocksdb::runtime::tests::membership_deadline_covers_health_and_final_status_during_a_disk_stall	debug,release,regular	debug,release,regular	disk-sync	quorum, retry or RPC deadline	-
+mako_rocksdb::runtime::tests::storage_corruption_survives_the_runtime_boundary	debug,release,regular	debug,regular	tmpfs	-	-
+mako_rocksdb::tests::an_interrupted_multiget_discards_the_whole_answer_and_recaptures_authority	debug,release,regular	debug,regular	tmpfs	-	-
+mako_rocksdb::tests::application_admission_uses_captured_term_and_keeps_cleanup	debug,release,regular	debug,regular	tmpfs	-	-
+mako_rocksdb::tests::batch_cross_family_order_and_atomic_failure	debug,release,regular	debug,regular	tmpfs	-	-
+mako_rocksdb::tests::column_family_handles_cannot_cross_databases_or_batches	debug,release,regular	debug,regular	tmpfs	-	-
+mako_rocksdb::tests::conflicts_are_exposed_without_hidden_retry	debug,release,regular	debug,regular	tmpfs	-	-
+mako_rocksdb::tests::crud_is_atomic_and_binary_with_read_your_writes	debug,release,regular	debug,regular	tmpfs	-	-
+mako_rocksdb::tests::ignored_operation_error_poison_and_rollback_recovery	debug,release,regular	debug,regular	tmpfs	-	-
+mako_rocksdb::tests::iterator_failure_is_an_error_and_poison_not_empty_success	debug,release,regular	debug,regular	tmpfs	-	-
+mako_rocksdb::tests::iterator_limit_rejects_truncation_and_large_values	debug,release,regular	debug,regular	tmpfs	-	-
+mako_rocksdb::tests::iterator_seek_reverse_and_intersected_binary_bounds	debug,release,regular	debug,regular	tmpfs	-	-
+mako_rocksdb::tests::multiget_preserves_order_duplicates_and_missing	debug,release,regular	debug,regular	tmpfs	-	-
+mako_rocksdb::tests::only_explicit_reads_keep_their_result_on_lost_delivery	debug,release,regular	debug,regular	tmpfs	-	-
+mako_rocksdb::tests::paged_raw_iterator_walks_large_ranges_and_preserves_page_errors	debug,release,regular	debug,regular	tmpfs	-	-
+mako_rocksdb::tests::raw_snapshot_iterator_retains_errors_and_intersects_bounds	debug,release,regular	debug,regular	tmpfs	-	-
+mako_rocksdb::tests::rollback_drop_and_reuse_do_not_publish	debug,release,regular	debug,regular	tmpfs	-	-
+mako_rocksdb::tests::snapshot_admission_and_uncertain_cleanup_errors_are_preserved	debug,release,regular	debug,regular	tmpfs	-	-
+mako_rocksdb::tests::snapshot_gets_cf_options_and_raw_seek_keep_earlier_versions	debug,release,regular	debug,regular	tmpfs	-	-
+mako_rocksdb::tests::transaction_and_database_send_contract	debug,release,regular	debug,regular	tmpfs	-	-
+mako_rocksdb::tests::uncertain_rollback_cannot_be_cleared_by_repeating_rollback	debug,release,regular	debug,regular	tmpfs	-	-
+mako_rocksdb::tests::unknown_commit_resolves_without_reexecution_and_drop_retains_id	debug,release,regular	debug,regular	tmpfs	-	-
+mako_rocksdb::tests::unsupported_options_fail_before_backend_and_survive_rollback	debug,release,regular	debug,regular	tmpfs	-	-
+mako_runtime::admin::connection::tests::hostname_retry_rotates_addresses_without_changing_the_request	debug,release,regular,hooks	debug,release,regular	tmpfs	quorum, retry or RPC deadline	-
+mako_runtime::admin::tests::a_mismatched_or_stale_receipt_preserves_uncertainty_and_exact_intent	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::admin::tests::command_strings_can_begin_with_connection_options	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::admin::tests::compare_and_swap_rejection_is_not_retried	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::admin::tests::explicit_script_context_selects_its_own_connection	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::admin::tests::legacy_registry_and_membership_remain_compatible	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::admin::tests::lost_mutation_reply_replays_identical_cas_and_nonce	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::admin::tests::lost_reply_never_reports_clean_abort_or_rebases	debug,release,regular,hooks	debug,release,regular	tmpfs	quorum, retry or RPC deadline	-
+mako_runtime::admin::tests::manager_status_rejects_another_cluster_or_unknown_api	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::admin::tests::output_cannot_destroy_an_existing_request_or_alias	debug,release,regular,hooks	debug,regular	disk-link	-	-
+mako_runtime::admin::tests::parser_and_script_boundaries	debug,release,regular,hooks	debug,release,regular	tmpfs	debug command assertions	-
+mako_runtime::admin::tests::profile_roundtrip_and_precedence	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::admin::tests::replica_commands_preserve_registry_and_raft_cas	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::admin::tests::structured_output_and_csv_escape	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::admin::tests::tabular_health_includes_data_shard_failures	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::application::tests::committed_rows_reopen_with_tombstones_and_checkpoint_generations	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::application::tests::open_rejects_legacy_layout_and_invalid_journal_evidence	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::application::tests::overwrites_keep_only_fixed_size_evidence_for_completed_intents	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::application::tests::prepared_intent_survives_restart_without_becoming_a_committed_row	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::application::tests::reopen_both_sides_of_each_participant_batch_and_retry_the_same_position	hooks	hooks	tmpfs	-	-
+mako_runtime::application::tests::sessions::a_logged_query_refreshes_idle_time_without_sealing_a_missing_number	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::application::tests::sessions::a_zero_token_is_refused_at_open_on_live_and_restored_replicas	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::application::tests::sessions::four_thousand_overwrites_keep_one_result_and_one_live_session	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::application::tests::sessions::gateway_receipt_result_and_session_move_atomically_across_each_batch_fault	hooks	hooks	tmpfs	-	-
+mako_runtime::application::tests::sessions::multi_owner_journals_keep_the_full_legacy_incarnation_space	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::application::tests::sessions::replay_stutters_on_stale_expiry_or_late_commands_across_a_cut	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::client::native_client_canonicalizes_participants_before_an_attempt_can_save_them	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::configuration::tests::replica_configuration_validates_both_addresses_before_open	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::gateway_client::tests::native_gateway_validates_seeds_before_opening_or_resuming_a_session	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::gateway_client::tests::unresolved_sdk_request_retains_identity_and_original_routing_tuple	debug,release,regular,hooks	debug,release,regular	tmpfs	native RPC buffers and worker ownership	-
+mako_runtime::history::shard::a_partitioned_coordinator_cannot_release_a_buffered_sharded_read	debug,release,regular,hooks	debug,release,regular,hooks	large	leader change during active operations	history cut probes during live cutoff publication
+mako_runtime::history::shard::a_slow_first_registration_counts_against_the_remote_age_limit	debug,release,regular,hooks	debug,release,regular	tmpfs	clock, lease or expiry behavior	-
+mako_runtime::history::tests::forward_clock_step_expires_unpinned_history_and_correction_cannot_restore_it	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::history::tests::standalone_and_routed_receipts_have_disjoint_encodings	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::history::tests::zero_window_reports_protections_even_if_the_clock_went_back	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::log::group::checkpoint::tests::catalog_binds_exact_members_and_reachable_positions	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::log::group::checkpoint::tests::failed_member_fences_its_siblings	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::log::group::checkpoint::tests::group_checkpoint_keeps_live_rows_and_completed_digests_separate	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::log::group::checkpoint::tests::only_recovery_can_reuse_an_advanced_generation_with_identical_prefix	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::log::group::checkpoint::tests::preflight_all_images_and_retry_partial_native_publication	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::log::group::checkpoint::tests::replay_rejects_wrong_routes_forks_and_uncommitted_images	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::log::handoff_tests::a_history_pause_is_not_an_authority_handoff	debug,release,regular,hooks	debug,release,regular	tmpfs	parallel clients or workers	-
+mako_runtime::log::handoff_tests::authority_reports_handoff_while_the_first_add_drains_a_transaction	debug,release,regular,hooks	debug,release,regular	tmpfs	quorum, retry or RPC deadline	-
+mako_runtime::log::handoff_tests::authority_waits_for_the_history_proposal_within_its_deadline	debug,release,regular,hooks	debug,release,regular,hooks	tmpfs	quorum, retry or RPC deadline	history cut probes during live cutoff publication
+mako_runtime::log::handoff_tests::checkpoint_holding_the_log_expires_first_add_without_submitting	debug,release,regular,hooks	debug,release,regular	tmpfs	quorum, retry or RPC deadline	-
+mako_runtime::log::handoff_tests::first_add_can_time_out_during_replay_and_finish_once	debug,release,regular,hooks	debug,release,regular	tmpfs	quorum, retry or RPC deadline	-
+mako_runtime::log::handoff_tests::published_status_includes_both_fences_without_waiting_for_apply	debug,release,regular,hooks	debug,release,regular	tmpfs	apply or install races with publication	-
+mako_runtime::log::handoff_tests::slow_raft_authority_does_not_hold_coordinator_admission	debug,release,regular,hooks	debug,release,regular	tmpfs	quorum, retry or RPC deadline	-
+mako_runtime::log::history::a_routed_history_reader_is_not_an_unfinished_writer	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::log::internal_tests::absent_begin_is_not_an_answer_until_its_proposal_is_displaced	hooks	hooks	tmpfs	-	-
+mako_runtime::log::internal_tests::committed_completion_waits_for_application_before_admitting_reads	debug,release,regular,hooks	debug,release,regular	tmpfs	leader change during active operations	-
+mako_runtime::log::internal_tests::different_descriptor_in_the_journal_still_fences_the_shard	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::log::internal_tests::lost_decision_and_completion_replies_publish_once	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::log::internal_tests::reelected_owner_finishes_without_a_second_restore	debug,release,regular,hooks	debug,release,regular	tmpfs	leader change during active operations	-
+mako_runtime::log::internal_tests::successor_aborts_undecided_internal_vote	debug,release,regular,hooks	debug,release,regular	tmpfs	leader change during active operations	-
+mako_runtime::log::internal_tests::successor_completes_saved_internal_commit	debug,release,regular,hooks	debug,release,regular	tmpfs	leader change during active operations	-
+mako_runtime::log::internal_tests::successor_update_cannot_overtake_the_retained_workers_install	debug,release,regular,hooks	debug,release,regular	tmpfs	leader change during active operations	-
+mako_runtime::log::internal_tests::uncertain_registration_and_vote_get_definite_abort	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::log::startup::a_history_drain_does_not_announce_a_change_of_journal_owner	debug,release,regular,hooks	debug,release,regular	tmpfs	parallel clients or workers	-
+mako_runtime::log::startup::a_submitted_prepare_blocks_sharded_read_closure_before_apply	debug,release,regular,hooks	debug,release,regular	tmpfs	parallel clients or workers	-
+mako_runtime::log::startup::checkpoint_origin_read_error_after_inspection_is_retryable	debug,release,regular,hooks	debug,regular	disk-lock	-	-
+mako_runtime::log::startup::cloned_database_can_start_only_one_journal	debug,release,regular,hooks	debug,release,regular	disk-lock	parallel clients or workers	-
+mako_runtime::log::startup::durable_decision_without_registration_is_corruption_only_on_replay	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::log::startup::empty_backing_cannot_hide_preloaded_learner_rows	debug,release,regular,hooks	debug,release,regular	tmpfs	native row, iterator or comparator boundary	-
+mako_runtime::log::startup::empty_learner_can_keep_the_callers_loader_attached	debug,release	debug,release	tmpfs	native row, iterator or comparator boundary	-
+mako_runtime::log::startup::failed_listener_cannot_start_cleanup_before_serving	debug,release,regular,hooks	debug,release,regular,hooks	disk-lock	clock, lease or expiry behavior	history cut probes during live cutoff publication
+mako_runtime::log::startup::failed_listener_waits_for_masstree_replay	debug,release	debug,release	disk-lock	native worker teardown or unwinding	-
+mako_runtime::log::startup::failed_listener_waits_for_replica_table_worker	debug,release,regular,hooks	debug,release,regular	disk-lock	native worker teardown or unwinding	-
+mako_runtime::log::startup::failed_replica_start_releases_leases_with_retained_store	debug,release,regular,hooks	debug,regular	disk-lock	-	-
+mako_runtime::log::startup::failed_timer_start_releases_the_listener_and_both_leases	debug,release,regular,hooks	debug,release,regular	disk-lock	native worker teardown or unwinding	-
+mako_runtime::log::startup::gateway_worker_failure_returns_and_releases_membership_thread	debug,release,regular,hooks	debug,release,regular	tmpfs	parallel clients or workers	-
+mako_runtime::log::startup::group_expiry_failure_leaves_a_complete_publication_and_releases_all_members	debug,release,regular,hooks	debug,release,regular	disk-lock	native worker teardown or unwinding	-
+mako_runtime::log::startup::learner_checks_timed_deletes_before_creating_implicit_backing	debug,release	debug,release	tmpfs	native row, iterator or comparator boundary	-
+mako_runtime::log::startup::losing_creator_cannot_claim_a_member_of_a_new_group	debug,release,regular,hooks	debug,release,regular	disk-crash	apply or install races with publication	-
+mako_runtime::log::startup::losing_creator_cannot_reopen_a_finished_but_empty_learner	debug,release,regular,hooks	debug,release,regular	disk-lock	apply or install races with publication	-
+mako_runtime::log::startup::losing_creator_inspects_the_winners_generation_under_lock	debug,release,regular,hooks	debug,release,regular	disk-lock	apply or install races with publication	-
+mako_runtime::log::startup::new_learner_cannot_import_a_nonempty_working_image	debug,release	debug,release	tmpfs	native row, iterator or comparator boundary	-
+mako_runtime::log::startup::new_learner_checks_the_actual_rows_in_every_table	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::log::startup::opaque_engine_label_cannot_hide_changed_logical_table_ids	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::log::startup::pending_async_creation_resumes_with_create_disabled	debug,release,regular,hooks	debug,regular	disk-crash	-	-
+mako_runtime::log::startup::plain_reopen_cannot_enroll_a_just_created_unbound_engine	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::log::startup::populated_volatile_store_stays_out_of_async_learner_bootstrap	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::log::startup::the_idle_collector_sees_rows_waiting_for_materialization	debug,release	debug,release	tmpfs	apply or install races with publication	-
+mako_runtime::log::startup::unknown_and_oversized_stored_table_ids_are_damage	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::log::startup::volatile_storage_and_async_logging_are_distinct_at_creation	debug,release,regular,hooks	debug,regular	disk-crash	-	-
+mako_runtime::manager::log::tests::local_manager_resumes_its_own_founder_before_serving_metadata	debug,release,regular,hooks	debug,regular	disk-crash	-	-
+mako_runtime::manager::log::tests::manager_checkpoint_can_exceed_one_control_payload	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::manager::log::tests::manager_checkpoint_rejects_wrong_identity_and_corruption	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::manager::log::tests::manager_reports_the_journal_group_and_requires_an_id_for_a_quorum	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::manager::log::tests::pending_replica_change_survives_a_requested_singleton_move	debug,release,regular,hooks	debug,release,regular	tmpfs	leader change during active operations	-
+mako_runtime::manager::log::tests::registry_cas_is_durable_and_does_not_invalidate_metadata_revision	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::manager::log::tests::replaced_metadata_writer_cannot_overwrite_a_newer_revision	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::manager::operations::tests::worker_unwind_closes_admission_and_is_visible_to_supervision	debug,release,regular,hooks	debug,release,regular	tmpfs	parallel clients or workers	-
+mako_runtime::manager::registry::capacity_tests::registry_capacity_rejects_unreadable_state_without_dropping_receipts	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::manager::registry::tests::a_founder_can_bind_its_registered_endpoint_once	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::manager::registry::tests::filling_the_registry_preserves_room_for_a_withdrawal_after_a_refusal	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::manager::registry::tests::identity_budget_counts_tombstones_and_rejects_overlapping_replica_endpoints	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::manager::registry::tests::manager_canonicalizes_before_comparing_and_persisting_addresses	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::manager::registry::tests::retiring_replica_endpoints_requires_new_completed_removals_in_the_same_group	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::manager::registry::tests::withdrawal_serializes_with_first_dispatch_and_never_reopens_an_unknown_attempt	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::membership::tests::publications_cannot_regress_membership_rebind_identity_or_refresh_a_new_term_with_stale_state	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::membership::tests::removing_closes_admission_and_waits_for_existing_transaction_pins	debug,release,regular,hooks	debug,release,regular	tmpfs	parallel clients or workers	-
+mako_runtime::migration_ranges::tests::callback_scope_binds_shard_range_and_lifetime	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::node::cold_flush_requires_a_new_cutoff_and_idle_polls_do_not_grow_the_log	debug,release,regular,hooks	debug,release,regular,hooks	tmpfs	clock, lease or expiry behavior	history cut probes during live cutoff publication
+mako_runtime::node::group::missing_private_group_path_is_storage_failure	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::redis::records::tests::chunk_growth_shrink_delete_and_missing_chunk_detection	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::redis::records::tests::forced_hash_collisions_and_deleted_slots_preserve_full_key_identity	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::redis::tests::resp_bounds_binary_fragmentation_and_pipeline	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::replication::tests::manager_rejects_permanent_errors_before_reserving_a_change	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::replication::tests::only_well_formed_replica_reads_bypass_the_change_queue	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::replication::tests::promotion_limits_default_per_field_and_preserve_exact_mode	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::replication::tests::replica_read_rejects_a_config_that_crossed_its_barrier	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::replication::tests::retry_waits_for_a_new_majority_even_after_local_promotion	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::replication::tests::unavailable_old_leader_does_not_block_current_quorum_discovery	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::rpc::tests::bounded_network_rejects_new_endpoints_until_failed_connection_is_released	debug,release,regular,hooks	debug,release,regular	tmpfs	native RPC buffers and worker ownership	-
+mako_runtime::rpc::tests::connection_contention_respects_the_call_deadline	debug,release,regular,hooks	debug,release,regular	tmpfs	quorum, retry or RPC deadline	-
+mako_runtime::rpc::tests::discovery_timeout_cannot_cancel_an_in_flight_mutation	debug,release,regular,hooks	debug,release,regular	tmpfs	quorum, retry or RPC deadline	-
+mako_runtime::rpc::tests::discovery_timeout_does_not_wait_for_an_unrelated_connect_on_cleanup	debug,release,regular,hooks	debug,release,regular	tmpfs	quorum, retry or RPC deadline	-
+mako_runtime::rpc::tests::native_srpc_preserves_owned_request_and_reply_across_worker_threads	debug,release,regular,hooks	debug,release,regular	tmpfs	native RPC buffers and worker ownership	-
+mako_runtime::rpc::tests::timed_out_decision_is_unknown_and_pending_call_is_cancelled	debug,release,regular,hooks	debug,release,regular	tmpfs	quorum, retry or RPC deadline	-
+mako_runtime::storage::recovering_admission_preserves_authority_errors	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+manager::manager_replaces_live_replica_and_recovers_durable_intent	debug,release,regular,hooks	debug,release,regular	disk-crash	signal handling or native exit callback	-
+manager::never_activated_shard_can_be_cancelled_through_cli_without_reusing_its_identity	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+manager::newly_registered_replica_group_recovers_after_leader_loss	debug,release,regular,hooks	debug,release,regular	disk-crash	leader change during active operations	-
+manager::prepared_transaction_resolves_after_all_saved_coordinator_endpoints_are_removed	debug,release,regular,hooks	debug,release,regular	disk-crash	leader change during active operations	-
+manager::registry_grows_a_live_shard_migrates_drains_retires_and_recovers	debug,release,regular,hooks	debug,release,regular	disk-crash	native migration callbacks	-
+manager::replicated_manager_fences_partitioned_leader_and_recovers_checkpoint	hooks	hooks	disk-crash	-	-
+manager::separate_manager_restart_and_outage_preserve_transactions_and_routing	debug,release,regular,hooks	debug,release,regular	disk-crash	native worker teardown or unwinding	-
+materialization::a_preloaded_store_starts_its_log_without_removed_or_aborted_rows	debug,release	debug,release	tmpfs	native row, iterator or comparator boundary	-
+materialization::a_saved_unfinished_transaction_keeps_its_rows_after_restart	debug,release	debug,release	tmpfs	native worker teardown or unwinding	-
+materialization::accelerated_first_vote_needs_live_locks_and_the_newest_time	debug,release	debug,release	tmpfs	native row, iterator or comparator boundary	-
+materialization::accelerated_history_reads_and_cutoff_drain_pending_batches_in_order	debug,release	debug,release	tmpfs	apply or install races with publication	-
+materialization::bootstrap_rows_materialize_across_multiple_bounded_pages	debug,release	debug,release	tmpfs	native row, iterator or comparator boundary	-
+materialization::byte_and_row_limits_flush_large_single_effects	debug,release	debug,release	tmpfs	native row, iterator or comparator boundary	-
+materialization::either_engine_finishes_the_others_decided_rows	debug,release	debug,release	tmpfs	native row, iterator or comparator boundary	-
+materialization::interrupted_founder_cannot_fork_the_log_before_a_deferred_write	debug,release	debug	disk-crash	-	-
+materialization::local_crash_recovers_log_gap_and_switches_to_direct_rocks	debug,release	debug,release	disk-crash	native row, iterator or comparator boundary	-
+materialization::local_crash_recovers_log_gap_in_masstree	debug,release	debug,release	disk-crash	native row, iterator or comparator boundary	-
+materialization::materialization_crash_fixture	debug,release	debug	disk-crash	-	-
+materialization::raft_crash_recovers_log_gap_and_switches_to_direct_rocks	debug,release	debug,release	disk-crash	native row, iterator or comparator boundary	-
+materialization::raft_crash_recovers_log_gap_in_masstree	debug,release	debug,release	disk-crash	native row, iterator or comparator boundary	-
+materialization::record_limit_flushes_and_keeps_later_effects_buffered	debug,release	debug,release	tmpfs	native row, iterator or comparator boundary	-
+materialization::timer_and_shutdown_materialize_committed_rows	debug,release	debug,release	tmpfs	clock, lease or expiry behavior	-
+migration::failed_cold_start_leaves_only_owned_weak_callback_anchors	debug,release	debug,release	tmpfs	native migration callbacks	-
+migration::migration_copies_between_rocksdb_engines	debug,release	debug,release	tmpfs	native migration callbacks	-
+migration::migration_copies_masstree_into_rocksdb	debug,release	debug,release	tmpfs	native migration callbacks	-
+migration::migration_copies_rocksdb_into_masstree	debug,release	debug,release	tmpfs	native migration callbacks	-
+migration::native_migration_drains_old_admission_and_copies_latest_raw_and_warehouse_rows	debug,release	debug,release	tmpfs	native migration callbacks	-
+migration::paged_scans_preserve_binary_cursors_order_and_limits_across_migrated_ranges	debug,release	debug,release	tmpfs	native migration callbacks	-
+mixed_replication::contract::clients_discover_new_leaders_and_recover_durable_gateway_receipts	debug,release	debug,release	large	leader change during active operations	-
+mixed_replication::contract::elected_replica_restores_prepared_intent_and_obeys_the_saved_decision	debug,release	debug,release	tmpfs	leader change during active operations	-
+mixed_replication::contract::lost_quorum_before_prepare_never_installs_and_rejects_new_admission	debug,release	debug,release	tmpfs	leader change during active operations	-
+mixed_replication::contract::native_raft_commit_checkpoint_and_restart_recover_engine	debug,release	debug	tmpfs	-	-
+mixed_replication::contract::native_replicas_fail_over_and_install_a_checkpoint_for_a_missing_peer	debug,release	debug,release	tmpfs	leader change during active operations	-
+mixed_replication::contract::sessions::a_follower_cannot_answer_from_its_gateway_receipt_cache	debug,release	debug,release	tmpfs	leader change during active operations	-
+mixed_replication::contract::sessions::every_session_transition_survives_leader_loss_restart_and_checkpoint	debug,release	debug,release	tmpfs	leader change during active operations	-
+mixed_replication::contract::sessions::gateway_read_cost_on_three_servers	debug,release	debug,release	disk-sync	native RPC buffers and worker ownership	-
+model_growth::grow_replace_and_restart	debug,release,regular	debug,release,regular	large	model wall-clock watchdog	-
+model_history::retained_versions	debug,release,regular	debug,release,regular	tmpfs	model wall-clock watchdog	-
+model_sessions::numbers_survive_reconnect	debug,release,regular	debug,release,regular	tmpfs	model wall-clock watchdog	-
+model_starting::start_and_recover	debug,release,regular	debug,release,regular	disk-crash	model wall-clock watchdog	-
+native::a_positive_window_advances_after_an_idle_snapshot_expires	debug,release,regular	debug,release,regular	tmpfs	clock, lease or expiry behavior	-
+native::adopt_native_rocksdb_and_read_back_with_upstream	debug,release,regular	debug,regular	tmpfs	-	-
+native::adopt_native_rocksdb_with_masstree_then_switch_to_direct	debug,release	debug,release	tmpfs	native row, iterator or comparator boundary	-
+native::adopted_database_never_recreates_a_lost_transaction_log	debug,release,regular	debug,regular	tmpfs	-	-
+native::adopted_local_seed_rejects_a_foreign_log_and_reopens	debug,release,regular	debug,regular	tmpfs	-	-
+native::adopted_native_data_survives_masstree_replicated_failover	debug,release	debug,release	tmpfs	leader change during active operations	-
+native::adopted_native_data_survives_replicated_failover	debug,release,regular	debug,release,regular	tmpfs	leader change during active operations	-
+native::adopted_native_rows_migrate_through_the_same_transaction_api	debug,release,regular	debug,release,regular	disk-lock	native migration callbacks	-
+native::adopted_raft_seed_survives_engine_reopen	debug,release,regular	debug,regular	tmpfs	-	-
+native::bounded_lanes_recover_after_drop_and_invalid_requests	debug,release,regular	debug,regular	tmpfs	-	-
+native::distributed_mixed_transactions_and_remote_conflicts	debug,release	debug,release	tmpfs	native row, iterator or comparator boundary	-
+native::distributed_replicated_transactions	debug,release,regular	debug,regular	tmpfs	-	-
+native::distributed_rocks_transactions_and_remote_conflicts	debug,release,regular	debug,regular	tmpfs	-	-
+native::embedded_shards_discover_new_members_and_hold_removal_until_transactions_finish	debug,release,regular	debug,release,regular	tmpfs	admission under concurrent load	-
+native::history_expiry_revokes_buffered_iterators_and_idle_snapshots	debug,release,regular	debug,release,regular	tmpfs	clock, lease or expiry behavior	-
+native::history_live_settings_protect_cloned_options_and_persist_the_cutoff	debug,release,regular	debug,release,regular	tmpfs	clock, lease or expiry behavior	-
+native::large_values::direct_adoption_boundaries_atomicity_and_native_reopen	debug,release,regular	debug,release,regular	large	optimized maximum-value handling	-
+native::large_values::local_log_large_value_survives_process_kill	debug,release,regular	debug,release,regular	disk-crash	optimized maximum-value handling	-
+native::large_values::masstree_adoption_boundaries_checkpoint_and_engine_switch	debug,release	debug,release	large	optimized maximum-value handling	-
+native::large_values::masstree_large_value_survives_process_kill_and_engine_switch	debug,release	debug,release	disk-crash	optimized maximum-value handling	-
+native::large_values::maximum_native_value_migrates_and_scans_both_directions	debug,release,regular	debug,release,regular	disk-lock	native migration callbacks	-
+native::large_values::maximum_value_replicates_and_survives_leader_loss	debug,release,regular	debug,release,regular	large	leader change during active operations	-
+native::large_values::raft_log_large_value_survives_process_kill	debug,release,regular	debug,release,regular	disk-crash	optimized maximum-value handling	-
+native::local_crash_and_saved_identity_resolution	debug,release,regular	debug,regular	disk-crash	-	-
+native::managed_api_adopts_native_rocksdb_and_survives_manager_restart	debug,release,regular	debug,regular	disk-crash	-	-
+native::managed_shard_resumes_interrupted_native_adoption	debug,release,regular	debug,regular	disk-crash	-	-
+native::masstree_crash_reopens_direct_rocks_with_same_api	debug,release	debug,release	disk-crash	native worker teardown or unwinding	-
+native::masstree_crud_conflicts_ranges_and_reopen	debug,release	debug,release	tmpfs	native row, iterator or comparator boundary	-
+native::masstree_idle_snapshots_and_buffered_iterators_expire	debug,release	debug,release	tmpfs	clock, lease or expiry behavior	-
+native::masstree_pinned_history_reopens_on_both_engines	debug,release	debug,release	tmpfs	clock, lease or expiry behavior	-
+native::masstree_raw_iterator_pages_large_ranges_and_values	debug,release	debug,release	large	native row, iterator or comparator boundary	-
+native::masstree_read_only_snapshots_retain_versions	debug,release	debug,release	tmpfs	native row, iterator or comparator boundary	-
+native::migration_routes_points_and_scans_through_the_same_api	debug,release,regular	debug,release,regular	disk-lock	native migration callbacks	-
+native::native_custom_comparator_is_rejected_without_adopting	debug,release,regular	debug,release,regular	disk-link	native row, iterator or comparator boundary	-
+native::one_shard_raft_masstree_uses_the_same_transaction_contract	debug,release	debug,release	tmpfs	native row, iterator or comparator boundary	-
+native::one_shard_raft_rocks_uses_the_same_transaction_contract	debug,release,regular	debug,regular	tmpfs	-	-
+native::open_options_and_schema_mismatches_fail_explicitly	debug,release,regular	debug,regular	tmpfs	-	-
+native::peer_child	debug,release,regular	debug,regular	disk-crash	-	-
+native::promotion::promote_during_continuous_megabyte_writes	debug,release,regular	debug,release,regular	large	handoff or promotion under writes	-
+native::promotion::promote_during_continuous_small_writes	debug,release,regular	debug,release,regular	tmpfs	handoff or promotion under writes	-
+native::replicated_crash_and_saved_identity_resolution	debug,release,regular	debug,regular	disk-crash	-	-
+native::replicated_facade_keeps_followers_open_and_resolves_after_failover	debug,release,regular	debug,release,regular	tmpfs	leader change during active operations	-
+native::rocks_crud_conflicts_ranges_and_reopen	debug,release,regular	debug,regular	tmpfs	-	-
+native::rocks_raw_iterator_pages_large_ranges_and_values	debug,release,regular	debug,release,regular	large	native row, iterator or comparator boundary	-
+native::rocks_read_only_snapshots_retain_versions	debug,release,regular	debug,regular	tmpfs	-	-
+native::sessions::an_abandoned_number_resolves_to_an_abort	debug,release,regular	debug,regular	tmpfs	-	-
+native::sessions::an_unseen_number_is_unknown_and_its_first_request_can_still_commit	debug,release,regular	debug,regular	tmpfs	-	-
+native::sessions::busy_expired_and_old_do_not_turn_into_aborts_or_reserve_another_lane	debug,release,regular	debug,release,regular	tmpfs	clock, lease or expiry behavior	-
+native::sessions::concurrent_numbers_share_a_prefix_across_lanes_and_close_unused_gaps	debug,release,regular	debug,release,regular	tmpfs	parallel clients or workers	-
+native::sessions::new_work_after_a_pause_uses_a_new_session	debug,release,regular	debug,release,regular	tmpfs	clock, lease or expiry behavior	-
+native::sharded_history::an_empty_moved_range_keeps_its_copy_boundary_after_restart	debug,release,regular	debug,release,regular	disk-crash	native migration callbacks	-
+native::sharded_history::failed_first_contact_discards_the_successful_part_of_a_batch	debug,release,regular	debug,regular	tmpfs	-	-
+native::sharded_history::independent_shard_checkpoints_reach_new_voters_and_survive_elections	debug,release,regular	debug,release,regular	large	leader change during active operations	-
+native::sharded_history::pin_a_remote_masstree_and_reject_partial_batches	debug,release	debug,release	tmpfs	native snapshot pin and debug assertions	-
+native::sharded_history::pin_each_shard_on_first_use_and_reject_partial_batches	debug,release,regular	debug,release,regular	tmpfs	native snapshot pin and debug assertions	-
+native::sharded_history::remote_expiry_revokes_buffers_and_drop_releases_both_pins	debug,release,regular	debug,release,regular	tmpfs	clock, lease or expiry behavior	-
+native::sharded_history::two_shards_reopen_after_kill_during_remote_advance	debug,release,regular	debug,release,regular	disk-crash	clock, lease or expiry behavior	-
+native::sharded_history_validates_before_creating_a_database_and_accepts_each_window	debug,release,regular	debug,regular	tmpfs	-	-
+native::zero_window_releases_history_under_overlapping_writers	debug,release,regular	debug,release,regular	tmpfs	clock, lease or expiry behavior	-
+participant::a_worker_may_finish_its_transaction_while_a_new_leader_recovers_it	debug,release	debug,release	tmpfs	parallel clients or workers	-
+participant::client_resolves_a_saved_commit_without_repeating_body_or_leaking_migration_pin	debug,release	debug	tmpfs	-	-
+participant::durable_native_prepare_restores_commit_abort_and_absent_tombstone_after_restart	debug,release	debug,release	tmpfs	native row, iterator or comparator boundary	-
+participant::frozen_prepare_rejects_new_writes_terms_and_changed_intent_and_retains_migration_pin	debug,release	debug,release	tmpfs	native RPC buffers and worker ownership	-
+participant::historical_participant_rejects_writes_and_two_phase_prepare	debug,release	debug,release	tmpfs	native RPC buffers and worker ownership	-
+participant::new_attempt_cannot_steal_execution_and_delayed_abort_cannot_cancel_its_successor	debug,release	debug,release	tmpfs	native RPC buffers and worker ownership	-
+participant::prepared_participant_commits_once_and_old_decision_cannot_touch_a_new_attempt	debug,release	debug,release	tmpfs	native RPC buffers and worker ownership	-
+participant::prepared_work_survives_listener_teardown_and_recovers_saved_commit_without_abort	debug,release	debug,release	tmpfs	native worker teardown or unwinding	-
+participant::prepared_worker_panic_fences_admission_and_preserves_decision_and_migration_pin	debug,release	debug,release	tmpfs	native worker teardown or unwinding	-
+participant::shard_removal_preserves_a_prepared_vote_and_completes_its_saved_commit	debug,release	debug,release	tmpfs	parallel clients or workers	-
+participant::validate_read_requires_the_locked_unmodified_attempt_and_its_time	debug,release	debug,release	tmpfs	native RPC buffers and worker ownership	-
+process::local_disk_server_recovers_rows_and_receipts_after_sigkill_without_raft	debug,release	debug	disk-crash	-	-
+process::replicated_server_recovers_rows_in_a_fresh_process	debug,release	debug	disk-crash	-	-
+process::rocksdb_local_disk_server_recovers_rows_and_receipts_after_sigkill_without_raft	debug,release	debug	disk-crash	-	-
+process::rocksdb_replicated_server_recovers_rows_in_a_fresh_process	debug,release	debug	disk-crash	-	-
+process::separate_process_clocks_commit_and_abort_through_native_srpc	debug,release	debug,release	tmpfs	native RPC buffers and worker ownership	-
+process::separate_process_migration_moves_raw_and_lazy_warehouse_tables	debug,release	debug,release	tmpfs	native migration callbacks	-
+rebuild::a_bound_idle_runtime_attempt_neither_renews_nor_holds_cleanup_past_expiry	debug,release,regular,hooks	debug,release,regular	tmpfs	clock, lease or expiry behavior	-
+rebuild::enrollment_requires_a_checkpoint_and_retries_require_an_intact_image	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+rebuild::failed_read_rollback_fences_only_the_stream_and_unknown_write_stays_protected	debug,release,regular,hooks	debug,release,regular	tmpfs	clock, lease or expiry behavior	-
+rebuild::failed_rollback_before_the_first_vote_releases_only_readers	debug,release,regular,hooks	debug,release,regular	tmpfs	clock, lease or expiry behavior	-
+rebuild::first_history_tick_with_idle_transactions_does_not_pause_new_clients	debug,release,regular,hooks	debug,release,regular	tmpfs	clock, lease or expiry behavior	-
+rebuild::fresh_journal_vote_requires_the_exact_locked_participant_rows	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+rebuild::historical_begin_checks_the_owner_and_expires_while_the_handle_is_idle	debug,release,regular,hooks	debug,release,regular	tmpfs	clock, lease or expiry behavior	-
+rebuild::history_waits_for_an_idle_transaction_without_repeatedly_pausing_the_shard	debug,release,regular,hooks	debug,release,regular,hooks	tmpfs	clock, lease or expiry behavior	history cut probes during live cutoff publication
+rebuild::incoming_checkpoint_waits_for_a_former_leaders_delayed_install	hooks	hooks	tmpfs	-	-
+rebuild::incoming_checkpoint_with_unchanged_cutoff_also_waits_for_install	hooks	hooks	tmpfs	-	-
+rebuild::interrupted_group_checkpoint_reclamation	hooks	hooks	disk-crash	-	-
+rebuild::interrupted_publication_retries_without_overwriting_foreign_state	hooks	hooks	disk-crash	-	-
+rebuild::killed_after_decision_rebuilds_checkpoint_and_committed_suffix	debug,release,regular,hooks	debug,regular	disk-crash	-	-
+rebuild::offline_enrollment_and_foreign_history_refusal	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+rebuild::ordered_cutoff_allows_a_slow_worker_past_five_seconds	debug,release,regular,hooks	debug,release,regular,hooks	tmpfs	materialization or install timeout	history cut probes during live cutoff publication
+rebuild::ordered_cutoff_waits_for_a_former_leaders_delayed_install	debug,release,regular,hooks	debug,release,regular,hooks	tmpfs	apply or install races with publication	history cut probes during live cutoff publication
+rebuild::rebuild_child	debug,release,regular,hooks	debug,regular	disk-crash	-	-
+rebuild::rebuild_from_a_prepared_checkpoint_restores_sessions_and_retired_numbers	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+rebuild::rebuilt_local_generation_switches_to_masstree_and_back	debug,release	debug,release	tmpfs	native row, iterator or comparator boundary	-
+rebuild::runtime_attempt_cannot_keep_reading_or_block_cleanup_past_lease_expiry	debug,release,regular,hooks	debug,release,regular	tmpfs	clock, lease or expiry behavior	-
+rebuild::runtime_snapshot_rechecks_lease_on_receiving_a_slow_reply	debug,release,regular,hooks	debug,release,regular	tmpfs	clock, lease or expiry behavior	-
+rebuild::shard_history::a_late_first_vote_at_the_closed_time_cannot_commit_even_with_keep_all	debug,release,regular,hooks	debug,release,regular	tmpfs	native snapshot pin and debug assertions	-
+rebuild::shard_history::an_empty_vote_must_also_clear_the_other_shards_cutoff	debug,release,regular,hooks	debug,release,regular	tmpfs	apply or install races with publication	-
+rebuild::shard_history::delayed_release_after_restart_cannot_remove_a_reused_pin_number	debug,release,regular,hooks	debug,release,regular	tmpfs	native snapshot pin and debug assertions	-
+rebuild::shard_history::read_between_two_completes_is_refused_until_both_sides_are_installed	debug,release,regular,hooks	debug,release,regular	tmpfs	apply or install races with publication	-
+rebuild::stopped_raft_replica_replays_its_own_log_and_rejoins	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+rebuild::stranded_checkpoint_replays_the_installed_image_before_serving_reads	hooks	hooks	tmpfs	-	-
+rebuild::stranded_reservation_requires_replay_of_the_same_committed_cutoff	debug,release,regular,hooks	debug,release,regular,hooks	tmpfs	materialization or install timeout	history cut probes during live cutoff publication
+rebuild::truncation::authority	debug,release,regular,hooks	debug,regular	disk-crash	-	-
+rebuild::truncation::before_freeze	debug,release,regular,hooks	debug,regular	disk-crash	-	-
+rebuild::truncation::collected	debug,release,regular,hooks	debug,regular	disk-crash	-	-
+rebuild::truncation::frozen	debug,release,regular,hooks	debug,regular	disk-crash	-	-
+rebuild::truncation::manifest	debug,release,regular,hooks	debug,regular	disk-crash	-	-
+rebuild::truncation::receipts	debug,release,regular,hooks	debug,regular	disk-crash	-	-
+rebuild::truncation::reference	debug,release,regular,hooks	debug,regular	disk-crash	-	-
+rebuild::truncation::reference_directory	debug,release,regular,hooks	debug,regular	disk-crash	-	-
+rebuild::truncation::reference_file	debug,release,regular,hooks	debug,regular	disk-crash	-	-
+rebuild::truncation::reference_rename	debug,release,regular,hooks	debug,regular	disk-crash	-	-
+rebuild::truncation::sealed	debug,release,regular,hooks	debug,regular	disk-crash	-	-
+rebuild::truncation::stop_at_checkpoint	debug,release,regular,hooks	debug,regular	disk-crash	-	-
+rebuild::truncation::synced	debug,release,regular,hooks	debug,regular	disk-crash	-	-
+rebuild::truncation::trimmed	debug,release,regular,hooks	debug,regular	disk-crash	-	-
+rebuild::truncation::validated	debug,release,regular,hooks	debug,regular	disk-crash	-	-
+rebuild::unfinished_votes_survive_the_first_add_and_the_learners_checkpoint	debug,release,regular,hooks	debug,release,regular	tmpfs	apply or install races with publication	-
+rebuild::zero_window_replays_below_a_decided_unfinished_vote_and_keeps_its_install	debug,release,regular,hooks	debug,release,regular	tmpfs	apply or install races with publication	-
+rebuild::zero_window_waits_for_the_local_install_after_completion	debug,release,regular,hooks	debug,release,regular,hooks	tmpfs	apply or install races with publication	history cut probes during live cutoff publication
+reopen::local_node_toggles_masstree_over_the_same_files	debug,release	debug,release	disk-crash	native row, iterator or comparator boundary	-
+reopen::migration_node_toggles_masstree_over_the_same_control_state	debug,release	debug,release	disk-crash	native migration callbacks	-
+reopen::raft_node_toggles_masstree_over_the_same_files	debug,release	debug,release	disk-crash	native row, iterator or comparator boundary	-
+reopen::reopened_migration_node_recovers_its_control_namespace	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+reopen::reopened_node_serves_checkpoint_suffix_and_accepts_new_transactions	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+reopen::reopened_raft_node_preserves_distinct_shard_and_replica_group_identities	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+replication::contract::clients_discover_new_leaders_and_recover_durable_gateway_receipts	debug,release	debug,release	large	leader change during active operations	-
+replication::contract::elected_replica_restores_prepared_intent_and_obeys_the_saved_decision	debug,release	debug,release	tmpfs	leader change during active operations	-
+replication::contract::lost_quorum_before_prepare_never_installs_and_rejects_new_admission	debug,release	debug,release	tmpfs	leader change during active operations	-
+replication::contract::native_raft_commit_checkpoint_and_restart_recover_engine	debug,release	debug	tmpfs	-	-
+replication::contract::native_replicas_fail_over_and_install_a_checkpoint_for_a_missing_peer	debug,release	debug,release	tmpfs	leader change during active operations	-
+replication::contract::sessions::a_follower_cannot_answer_from_its_gateway_receipt_cache	debug,release	debug,release	tmpfs	leader change during active operations	-
+replication::contract::sessions::every_session_transition_survives_leader_loss_restart_and_checkpoint	debug,release	debug,release	tmpfs	leader change during active operations	-
+replication::contract::sessions::gateway_read_cost_on_three_servers	debug,release	debug,release	disk-sync	native RPC buffers and worker ownership	-
+rocks_local::automatic_truncation_bounds_metadata_over_many_overwrites	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+rocks_local::gateway_read_cost_on_one_server	debug,release,regular,hooks	debug,release,regular	disk-sync	native RPC buffers and worker ownership	-
+rocks_local::persistent_log_rejects_a_proposal_from_another_admission_term	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+rocks_local::replica_status_reports_recorded_faults_but_not_a_busy_log_gate	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+rocks_local::restart_recovers_hlc_floor_from_a_transaction_without_user_rows	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+rocks_local::rocks_local_checkpoint_reopens_atomic_data_and_metadata	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+rocks_local::session_recovery::a_client_continues_in_its_session_after_a_lost_start	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+rocks_local::session_recovery::a_full_gateway_can_fill_its_first_gap_after_a_live_limit_change	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+rocks_local::session_recovery::a_full_gateway_can_fill_its_first_gap_at_a_tiny_limit	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+rocks_local::session_recovery::a_full_gateway_cannot_reserve_two_first_gaps_at_once	debug,release,regular,hooks	debug,release,regular,hooks	tmpfs	admission under concurrent load	extra admission or close lock during contention
+rocks_local::session_recovery::a_gateway_retry_finishes_an_applied_completion_before_releasing_its_only_worker	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+rocks_local::session_recovery::a_lost_start_after_a_full_window_of_local_rollbacks_is_sealable_after_reopen	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+rocks_local::session_recovery::a_new_server_continues_after_the_aborted_run_of_the_previous_one	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+rocks_local::session_recovery::a_numbered_gateway_receipt_requires_the_key_even_on_the_public_log	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+rocks_local::session_recovery::a_panic_in_a_body_leaves_no_gap	debug,release,regular,hooks	debug,release,regular	tmpfs	native worker teardown or unwinding	-
+rocks_local::session_recovery::a_reused_volatile_id_cannot_retrieve_another_gateway_receipt	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+rocks_local::session_recovery::a_running_transaction_is_not_aborted_by_a_question	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+rocks_local::session_recovery::a_session_from_a_lost_log_tail_does_not_reach_its_successor	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+rocks_local::session_recovery::a_transaction_which_never_began_becomes_an_abort_and_the_window_moves_on	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+rocks_local::session_recovery::an_abort_which_nobody_completed_does_not_hold_its_session	debug,release,regular,hooks	debug,release,regular	tmpfs	clock, lease or expiry behavior	-
+rocks_local::session_recovery::an_applied_completion_blocks_close_acknowledgement_and_idle_expiry_until_release	debug,release,regular,hooks	debug,release,regular,hooks	tmpfs	clock, lease or expiry behavior	extra admission or close lock during contention
+rocks_local::session_recovery::an_overlapping_gateway_write_is_never_renumbered_after_expiry	debug,release,regular,hooks	debug,release,regular	tmpfs	clock, lease or expiry behavior	-
+rocks_local::session_recovery::asking_for_a_missing_transaction_does_not_keep_its_session	debug,release,regular,hooks	debug,release,regular	tmpfs	clock, lease or expiry behavior	-
+rocks_local::session_recovery::close_losing_to_expiry_or_another_close_reports_expired_without_panicking	hooks	hooks	tmpfs	-	-
+rocks_local::session_recovery::closing_frees_the_place_and_results_but_not_under_an_open_question	debug,release,regular,hooks	debug,release,regular,hooks	tmpfs	clock, lease or expiry behavior	extra admission or close lock during contention
+rocks_local::session_recovery::new_work_after_expiry_opens_a_session_and_only_old_questions_report_it	debug,release,regular,hooks	debug,release,regular	tmpfs	clock, lease or expiry behavior	-
+rocks_local::session_recovery::save_the_gateway_number_after_reopening_a_group_and_recover_a_lost_insert	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+rocks_local::session_recovery::saved_bytes_hold_back_new_requests_but_never_a_retry	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+rocks_local::session_recovery::saving_a_gateway_key_binds_the_next_delivery_even_if_it_expires_before_send	debug,release,regular,hooks	debug,release,regular	tmpfs	clock, lease or expiry behavior	-
+rocks_local::session_recovery::the_gateway_client_closes_its_session_after_the_last_answer	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+rocks_local::session_recovery::the_gateway_client_replaces_an_expired_session_but_not_an_unanswered_request	debug,release,regular,hooks	debug,release,regular	tmpfs	clock, lease or expiry behavior	-
+rocks_local::session_recovery::the_server_repeats_a_conflicting_write_under_its_number	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+rocks_local::sessions::a_read_beyond_the_seal_window_defers_the_prefix_until_a_write	debug,release,regular,hooks	debug,regular	disk-sync	-	-
+rocks_local::sessions::concurrent_gateway_group_changes_preserve_each_unacknowledged_reply	debug,release,regular,hooks	debug,release,regular,hooks	tmpfs	parallel clients or workers	extra admission or close lock during contention
+rocks_local::sessions::current_reads_check_the_closed_time_without_a_vote	debug,release,regular,hooks	debug,regular	disk-sync	-	-
+rocks_local::sessions::delayed_execution_and_completion_packets_cannot_bypass_retirement_on_a_bound_stream	debug,release,regular,hooks	debug,release,regular	tmpfs	clock, lease or expiry behavior	-
+rocks_local::sessions::gateway_receipts_are_recovered_and_removed_with_their_result	debug,release,regular,hooks	debug,release,regular	tmpfs	clock, lease or expiry behavior	-
+rocks_local::sessions::gateway_retains_out_of_order_results_until_the_client_reports_delivery	debug,release,regular,hooks	debug,release,regular	tmpfs	clock, lease or expiry behavior	-
+rocks_local::sessions::looking_up_a_read_never_seals_it_or_hides_a_later_write	debug,release,regular,hooks	debug,regular	disk-sync	-	-
+rocks_local::sessions::open_registration_prepare_decision_ack_and_expiry_survive_each_restart	debug,release,regular,hooks	debug,release,regular	tmpfs	clock, lease or expiry behavior	-
+rocks_local::sessions::overlapping_gateway_retries_join_the_original_operation	debug,release,regular,hooks	debug,release,regular,hooks	tmpfs	parallel clients or workers	extra admission or close lock during contention
+rocks_local::sessions::quiet_gateway_reads_obey_gaps_and_carry_the_prefix_to_the_next_write	debug,release,regular,hooks	debug,release,regular	disk-sync	native RPC buffers and worker ownership	-
+rocks_local::sessions::racing_open_replies_are_unique_and_expired_ids_cannot_be_reissued	debug,release,regular,hooks	debug,release,regular,hooks	tmpfs	parallel clients or workers	proposal isolation hook during competing opens
+rocks_local::sessions::reconnect_restores_the_group_for_a_pending_request_and_its_closing_reply	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+rocks_local::sessions::timer_expires_an_abandoned_session_without_client_traffic	debug,release,regular,hooks	debug,release,regular,hooks	tmpfs	clock, lease or expiry behavior	proposal isolation hook on the expiry path
+rocks_replication::contract::clients_discover_new_leaders_and_recover_durable_gateway_receipts	debug,release,regular,hooks	debug,release,regular	large	leader change during active operations	-
+rocks_replication::contract::discovery_requires_fresh_authority_and_status_expires_without_contact	hooks	hooks	tmpfs	-	-
+rocks_replication::contract::elected_replica_restores_prepared_intent_and_obeys_the_saved_decision	debug,release,regular,hooks	debug,release,regular	tmpfs	leader change during active operations	-
+rocks_replication::contract::lost_quorum_before_prepare_never_installs_and_rejects_new_admission	debug,release,regular,hooks	debug,release,regular	tmpfs	leader change during active operations	-
+rocks_replication::contract::native_raft_commit_checkpoint_and_restart_recover_engine	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+rocks_replication::contract::native_replicas_fail_over_and_install_a_checkpoint_for_a_missing_peer	debug,release,regular,hooks	debug,release,regular	tmpfs	leader change during active operations	-
+rocks_replication::contract::sessions::a_follower_cannot_answer_from_its_gateway_receipt_cache	debug,release,regular,hooks	debug,release,regular	tmpfs	leader change during active operations	-
+rocks_replication::contract::sessions::a_foreign_close_cannot_retire_a_participant_which_still_owns_rows	hooks	hooks	tmpfs	-	-
+rocks_replication::contract::sessions::a_gateway_reservation_cannot_return_a_saved_group_reply_without_a_quorum	hooks	hooks	tmpfs	-	-
+rocks_replication::contract::sessions::a_leader_which_is_replaced_during_session_work_stays_usable	hooks	hooks	tmpfs	-	-
+rocks_replication::contract::sessions::a_read_losing_quorum_after_observation_cannot_return_its_old_value	hooks	hooks	tmpfs	-	-
+rocks_replication::contract::sessions::an_old_leader_can_apply_a_foreign_record_during_a_gateway_retry	hooks	hooks	tmpfs	-	-
+rocks_replication::contract::sessions::an_old_leader_can_apply_a_foreign_record_during_orphan_completion	hooks	hooks	tmpfs	-	-
+rocks_replication::contract::sessions::every_session_transition_survives_leader_loss_restart_and_checkpoint	debug,release,regular,hooks	debug,release,regular,hooks	tmpfs	leader change during active operations	extra admission or close lock during contention
+rocks_replication::contract::sessions::gateway_read_cost_on_three_servers	debug,release,regular,hooks	debug,release,regular	disk-sync	native RPC buffers and worker ownership	-
+rocks_replication::contract::sessions::standalone_scan_bounds_the_initial_majority_wait_by_its_call_deadline	hooks	hooks	tmpfs	-	-
+rocks_replication::contract::sessions::unknown_prepare_releases_its_bytes_only_after_durable_replacement	hooks	hooks	tmpfs	-	-
+tpcc::codecs_match_existing_fused_kernel_bytes_and_reject_corruption	debug,release	debug	tmpfs	-	-
+tpcc::competing_order_after_district_read_aborts_speculative_insertions	debug,release	debug,release	tmpfs	parallel clients or workers	-
+tpcc::loader_resumes_committed_batches_and_never_reloads_completed_workloads	debug,release	debug	tmpfs	-	-
+tpcc::micro_workload_loads_shard_local_items_and_aborts_partial_remote_updates	debug,release	debug	tmpfs	-	-
+tpcc::multithreaded_native_workload_preserves_order_totals	debug,release	debug,release	tmpfs	parallel clients or workers	-
+tpcc::native_benchmark_process_reopens_persistent_workload_without_reloading	debug,release	debug	tmpfs	-	-
+tpcc::sharded_tpcc_executes_all_five_transactions_and_aborts_remote_stock_changes	debug,release	debug	tmpfs	-	-
+transaction_process::local_transaction_example_reopens_persistent_data	debug,release	debug	tmpfs	-	-
+transaction_process::replicated_shards_run_transaction_example	debug,release	debug,release	large	parallel clients or workers	-
+transaction_process::separate_shards_run_transaction_example	debug,release	debug,release	tmpfs	parallel clients or workers	-
+transaction_process::two_managed_founders_discover_each_other_before_loading	debug,release	debug,release	tmpfs	parallel clients or workers	-
