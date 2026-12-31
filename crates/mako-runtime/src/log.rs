@@ -712,6 +712,10 @@ impl StateMachine for State {
         self.apply_payload(p, p, entry, entry.data(), None)
             .map_err(ownership::application_error)
     }
+    fn reuses_materialized_tip(&self) -> bool {
+        // history::publication(true, true, _) always returns Reuse.
+        true
+    }
     fn restore_checkpoint(
         &self,
         path: &Path,

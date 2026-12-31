@@ -17,7 +17,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// The validated checkpoint and committed membership never outlive or
+/// The checked checkpoint reference and committed membership never outlive or
 /// travel separately from the journal lease that authenticated them.
 ///
 /// An ID alone cannot authorize a live writer.
@@ -179,6 +179,9 @@ impl PlannedJournal {
 pub(crate) struct Verified {
     pub history: crate::history::History,
     pub image: Option<snapshot::Image>,
+    // A paired working store proved it already owns the immutable rows at
+    // this exact cut. Never use that fact for an install or a later cut.
+    materialized_tip: Option<Position>,
     pub header: durable::Header,
     pub membership: Membership,
     pub origin: [u8; 32],
@@ -320,6 +323,12 @@ impl JournalInspection {
         let step = bootstrap.decide(self.requested_create, Some(data), applied, Some(journal))?;
         match step {
             Step::AppendFirst | Step::ApplyFirst | Step::Finish | Step::Open => {
+                // A restore must fail before either store opens for writing.
+                if applied <= state.snap_index && state.image.is_some()
+                    && self.verified.materialized_tip.map(|p| p.index) != Some(applied)
+                {
+                    self.verify_checkpoint()?;
+                }
                 Ok(PlannedJournal {
                     inspection: self,
                     step,
@@ -360,11 +369,51 @@ impl JournalInspection {
         self.reader.enrolled(descriptor)
     }
 
+    /// The journal authenticates the manifest and checks the inventory.
+    /// Call verify_checkpoint before consuming the image as recovery state.
     pub fn checkpoint(&self) -> Option<(Position, &Path)> {
         self.verified
             .image
             .as_ref()
             .map(|image| (image.reference.position, image.directory.as_path()))
+    }
+
+    /// Authenticate the entire image under the retained inspection lease.
+    pub fn verify_checkpoint(&self) -> io::Result<()> {
+        self.verified.image.as_ref()
+            .ok_or_else(|| invalid("missing journal checkpoint"))?
+            .verify_recovery()
+    }
+
+    /// Used only while holding the working-store inspection lease. The
+    /// application has checked the file map and WAL and established that
+    /// *all* its row tables are live hard links, with no WAL overlay.
+    /// Authenticate the remaining tables before comparing metadata.
+    pub fn verify_materialized_tip(
+        &mut self,
+        at: Position,
+        linked_rows: &std::collections::BTreeSet<String>,
+    ) -> io::Result<()> {
+        if self.checkpoint().map(|(cut, _)| cut) != Some(at) {
+            return Err(invalid("working state differs from checkpoint position"));
+        }
+        self.verify_checkpoint_files(|name| name.ends_with(".sst") && !linked_rows.contains(name))?;
+        self.verified.materialized_tip = Some(at);
+        Ok(())
+    }
+
+    /// A working store newer than the cut may still need a subset of the
+    /// checkpoint as evidence. Check those files against the journal without
+    /// conferring permission to restore the rest.
+    pub fn verify_checkpoint_files(&self, needed: impl Fn(&str) -> bool) -> io::Result<()> {
+        let image = self.verified.image.as_ref()
+            .ok_or_else(|| invalid("missing journal checkpoint"))?;
+        for entry in image.manifest_checked()?.files {
+            if needed(&entry.name) {
+                image.verify_file(&entry)?;
+            }
+        }
+        Ok(())
     }
     pub fn replacing(&self, member: u64, at: Position, digest: [u8; 32]) -> bool {
         self.verified.image.as_ref().is_some_and(|image| {
@@ -372,14 +421,39 @@ impl JournalInspection {
         })
     }
 
-    /// The retained journal is folded forward from the authenticated cut
-    /// independently of the data. Check the cumulative head and the receipts
-    /// of trailing controls back to the last application command or the cut.
+    /// A generic application may need the image to find the receipt below
+    /// trailing controls. Authenticate it before handing out the directory,
+    /// even if the working head is newer than the cut.
     pub fn verify_applied<E, R>(
         &self,
         applied: Position,
         receipt: impl Fn(u64) -> Result<(u64, [u8; 32]), E>,
         checkpoint: impl FnOnce(Position, &Path) -> Result<R, E>,
+        error: impl Fn(io::Error) -> E,
+    ) -> Result<(), E>
+    where
+        R: Fn(u64) -> Result<(u64, [u8; 32]), E>,
+    {
+        self.verify_applied_receipts(
+            applied,
+            receipt,
+            |cut| {
+                self.verify_checkpoint().map_err(&error)?;
+                let (_, path) = self.checkpoint().ok_or_else(|| error(invalid("missing journal checkpoint")))?;
+                checkpoint(cut, path)
+            },
+            &error,
+        )
+    }
+
+    /// Fold the retained journal forward from the authenticated cut
+    /// independently of the data. Compare trailing controls back to the
+    /// last application command or the already inspected checkpoint evidence.
+    pub fn verify_applied_receipts<E, R>(
+        &self,
+        applied: Position,
+        receipt: impl Fn(u64) -> Result<(u64, [u8; 32]), E>,
+        checkpoint: impl FnOnce(Position) -> Result<R, E>,
         error: impl Fn(io::Error) -> E,
     ) -> Result<(), E>
     where
@@ -409,8 +483,8 @@ impl JournalInspection {
                 return Ok(());
             }
         }
-        if let Some((p, path)) = self.checkpoint() {
-            let image = checkpoint(p, path)?;
+        if let Some((p, _)) = self.checkpoint() {
+            let image = checkpoint(p)?;
             // Even an empty or older receiver must authenticate the image
             // it is about to select, in addition to checking the overlap.
             let boundary = image(cut)?;
@@ -527,7 +601,7 @@ impl Verified {
             }
         }
         let history = crate::history::History::recover(state, seal).map_err(invalid)?;
-        Ok(Self { image, header, membership, origin, recovery, history })
+        Ok(Self { image, header, membership, origin, recovery, history, materialized_tip: None })
     }
 }
 
@@ -574,6 +648,13 @@ impl Verified {
         if let Some(image) = &self.image {
             let expected = image.reference.position;
             if applied.index <= expected.index {
+                // Unbound hosts, offline recovery and a direct-to-Raft
+                // handoff may not have gone through a paired preflight.
+                if applied != expected || self.materialized_tip != Some(expected)
+                    || !machine.reuses_materialized_tip()
+                {
+                    image.verify_recovery()?;
+                }
                 // A direct writer may have advanced the checkpoint before
                 // handoff. Use the current authenticated journal boundary.
                 let fingerprint = history.seal(expected.index).map_err(HostError::Corruption)?.fingerprint;

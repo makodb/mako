@@ -99,11 +99,13 @@ impl Log {
         self.disk.journal.enroll(key).map_err(HostError::Storage)
     }
 
-    /// The immutable image was authenticated before opening the writer, or
-    /// at open for an unbound offline user. This handle owns the same lease.
+    /// An unbound offline open only checks the reference and inventory.
+    /// Reuse a full check only under the same immutable generation lease.
     pub fn verify_checkpoint(&self) -> Result<Position, HostError> {
-        self.checkpoint_position()
-            .ok_or_else(|| HostError::Corruption("missing offline snapshot authority".into()))
+        let image = self.checked.image.as_ref()
+            .ok_or_else(|| HostError::Corruption("missing offline snapshot authority".into()))?;
+        image.verify_recovery()?;
+        Ok(image.reference.position)
     }
 
     /// Restore the published checkpoint and the committed suffix only.
@@ -145,7 +147,7 @@ impl Log {
             &self.checked.membership,
             self.checked.origin,
             self.checked.history.seal(position.index)?,
-        )?.finish(machine)?;
+        )?.finish(machine, None)?;
         let name = raft_store::images::write(
             &RealFs::with_sync_writes(true),
             &destination.join("images"),
@@ -475,6 +477,65 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_covered_image_checks_membership_now_and_payload_before_every_restore() {
+        use crate::LocalHost;
+        use std::sync::Arc;
+
+        let root = std::env::temp_dir().join(format!("raft-deferred-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let mut cfg = LocalConfig {
+            group: 86,
+            directory: root.join("journal"),
+            create: true,
+            initial_state: [0; 32],
+            sync_writes: true,
+        };
+        let live = Arc::new(Machine::default());
+        let host = LocalHost::start(cfg.clone(), live.clone()).unwrap();
+        host.propose(1, vec![b'x'; 256 << 10]).unwrap();
+        let cut = host.checkpoint().unwrap();
+        let tail = host.propose(1, b"suffix".to_vec()).unwrap().position;
+        assert!(tail.index > cut.index);
+        drop(host);
+        cfg.create = false;
+        let image = fs::read_dir(cfg.directory.join("checkpoints"))
+            .unwrap().next().unwrap().unwrap().path();
+        let members = image.join(snapshot::MEMBERSHIP);
+        let good = fs::read(&members).unwrap();
+        let mut damaged = good.clone();
+        damaged[0] ^= 1;
+        fs::write(&members, damaged).unwrap();
+        let rejected = |machine| {
+            LocalHost::start(cfg.clone(), machine).err().expect("accepted damaged image")
+        };
+        assert!(matches!(rejected(live.clone()), HostError::Corruption(e)
+            if e.contains("RAFT-HOST-MEMBERSHIP corrupt")));
+        fs::write(&members, good).unwrap();
+
+        let file = image.join("state");
+        let mut state = fs::read(&file).unwrap();
+        *state.last_mut().unwrap() ^= 1; // still decodes, with the original position
+        fs::write(&file, state).unwrap();
+        snapshot::HASHED_BYTES.set(0);
+        let host = LocalHost::start(cfg.clone(), live).unwrap();
+        assert_eq!(host.status().applied, tail);
+        let metadata = members.metadata().unwrap().len() + image.join(snapshot::MANIFEST).metadata().unwrap().len();
+        assert_eq!(snapshot::HASHED_BYTES.get() as u64, metadata);
+        drop(host);
+        let empty = Arc::new(Machine::default());
+        let corrupt = |error| {
+            assert!(matches!(error, HostError::Corruption(ref e) if e.contains("state corrupt")), "{error:?}");
+        };
+        corrupt(rejected(empty.clone()));
+        let offline = Log::open(Mode::Local(cfg)).unwrap();
+        corrupt(offline.verify_checkpoint().unwrap_err());
+        corrupt(offline.recover(&*empty).unwrap_err());
+        assert_eq!(empty.applied_position().unwrap(), Position::default());
+        drop(offline);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn local_and_offline_startup_reuse_the_checked_image_and_retained_entries() {
         use crate::{JournalBinding, JournalInspection, LocalHost};
         use std::sync::Arc;
@@ -505,13 +566,16 @@ pub(crate) mod tests {
         drop(writer);
         cfg.create = false;
 
+        snapshot::INSPECTIONS.set(0);
         snapshot::VALIDATIONS.set(0);
         let inspected = JournalInspection::local(&cfg, &placement, &id).unwrap();
-        assert_eq!(snapshot::VALIDATIONS.get(), 1);
+        assert_eq!(snapshot::INSPECTIONS.get(), 1);
+        assert_eq!(snapshot::VALIDATIONS.get(), 0);
         let machine = Arc::new(Machine::default());
         let pin = crate::journal_identity(&cfg.directory).unwrap();
         let record = crate::Bootstrap::new(&root, &first, &first, &id, false, Some(pin));
         let plan = inspected.plan_open(&record, &id, 0).unwrap();
+        assert_eq!(snapshot::VALIDATIONS.get(), 1);
         let live = LocalHost::start_bound(
             cfg.clone(),
             machine.clone(),
@@ -524,19 +588,53 @@ pub(crate) mod tests {
         assert_eq!(snapshot::VALIDATIONS.get(), 1);
         drop(live);
 
+        snapshot::INSPECTIONS.set(0);
         snapshot::VALIDATIONS.set(0);
         let inspected = JournalInspection::local(&cfg, &placement, &id).unwrap();
-        assert_eq!(snapshot::VALIDATIONS.get(), 1);
+        assert_eq!(snapshot::INSPECTIONS.get(), 1);
+        assert_eq!(snapshot::VALIDATIONS.get(), 0);
         let (_, entry) = inspected.command(tail.index).unwrap();
         let retained = entry.data().unwrap().as_ptr();
-        let log = Log::open_bound(Mode::Local(cfg), &placement, Some(inspected)).unwrap();
+        let log = Log::open_bound(Mode::Local(cfg.clone()), &placement, Some(inspected)).unwrap();
         assert_eq!(log.disk.journal.state.entries[0].1[1..].as_ptr(), retained);
         assert_eq!(log.verify_checkpoint().unwrap(), cut);
+        assert_eq!(snapshot::VALIDATIONS.get(), 1);
         let restored = Machine::default();
         assert_eq!(log.recover(&restored).unwrap(), tail);
         assert_eq!(restored.0.lock().1, b"prefix-tail");
         assert_eq!(snapshot::VALIDATIONS.get(), 1);
         drop(log);
+
+        // A raw application checkpoint callback can be reached from *above*
+        // the cut when the working head ends in control records alone.
+        let plan = JournalInspection::local(&cfg, &placement, &id).unwrap()
+            .plan_open(&record, &id, tail.index).unwrap();
+        let writer = LocalHost::start_bound(
+            cfg.clone(), Arc::new(restored), &placement, Some(plan.into_binding()),
+        ).unwrap();
+        assert_eq!(writer.checkpoint().unwrap(), tail);
+        writer.set_checkpoint_bytes(1 << 20).unwrap();
+        let control = writer.status().applied;
+        assert_eq!(control.index, tail.index + 1);
+        drop(writer);
+        let inspected = JournalInspection::local(&cfg, &placement, &id).unwrap();
+        let file = inspected.checkpoint().unwrap().1.join("state");
+        let mut bytes = fs::read(&file).unwrap();
+        *bytes.last_mut().unwrap() ^= 1;
+        fs::write(file, bytes).unwrap();
+        let receipt = |index| {
+            assert_eq!(index, control.index);
+            Ok((control.term, inspected.prefix(control)?))
+        };
+        let called = std::cell::Cell::new(false);
+        let error = inspected.verify_applied(control, receipt, |_, _| {
+            called.set(true);
+            Ok(receipt)
+        }, std::convert::identity).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        assert!(error.to_string().contains("state corrupt"));
+        assert!(!called.get());
+        drop(inspected);
         fs::remove_dir_all(root).unwrap();
     }
 

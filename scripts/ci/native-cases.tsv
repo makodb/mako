@@ -160,6 +160,9 @@ journal::bootstrap::shared_learner_resumes_each_partial_marker_removal	debug,rel
 journal::bootstrap::temporary_read_and_write_failures_leave_creation_retryable	debug,release,regular	debug,regular	disk-crash	-	-
 journal::changed_earlier_command_with_an_identical_last_entry_is_refused	debug,release,regular	debug,regular	tmpfs	-	-
 journal::checkpoint_ahead_of_selected_data_checks_overlap_then_installs_and_restarts	debug,release,regular	debug,regular	tmpfs	-	-
+journal::checkpoints::covered_open_and_next_cut_do_not_read_unchanged_rows	debug,release,regular	debug,release,regular	disk-wal	native row, iterator or comparator boundary	-
+journal::checkpoints::inventory_and_lengths_are_checked_even_with_applied_suffix	debug,release,regular	debug,regular	tmpfs	-	-
+journal::checkpoints::unused_damage_is_rejected_before_restore_or_enrollment	debug,release,regular	debug,regular	tmpfs	-	-
 journal::controller_busy_read_error_and_invalid_selector_are_distinct	debug,release,regular	debug,regular	disk-lock	-	-
 journal::corrupt_checkpoint_with_a_retained_head_is_refused_before_recovery	debug,release,regular	debug,regular	tmpfs	-	-
 journal::diverged_copies_match_ids_but_not_history	debug,release,regular	debug,regular	tmpfs	-	-

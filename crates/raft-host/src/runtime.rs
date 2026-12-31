@@ -76,7 +76,7 @@ enum Application {
     Compact(Image, CheckpointReply),
     AbandonStream,
     Apply(Position, Command),
-    Create(Position, Membership, [u8; 32], crate::history::Seal, CheckpointReply),
+    Create(Position, Membership, [u8; 32], crate::history::Seal, Option<Image>, CheckpointReply),
     Begin {
         position: Position,
         digest: [u8; 32],
@@ -1600,6 +1600,7 @@ impl Group {
                         },
                         self.cfg.initial_state,
                         self.disk.history.seal(self.applied.index)?,
+                        self.image.clone(),
                         reply,
                     ))
                     .map_err(|_| "application worker stopped")?;
@@ -2799,7 +2800,7 @@ fn application_loop(
                     .apply(&*machine, position)
                     .map_err(|e| e.to_string()),
             ),
-            Application::Create(position, membership, origin, seal, reply) => {
+            Application::Create(position, membership, origin, seal, previous, reply) => {
                 if let Some(previous) = sealing.take() {
                     let _ = previous.join();
                 }
@@ -2815,7 +2816,7 @@ fn application_loop(
                             .name(format!("raft-checkpoint-{}", cfg.group))
                             .spawn(move || {
                                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(||
-                                    frozen.finish(&*state)))
+                                    frozen.finish(&*state, previous.as_ref())))
                                     .unwrap_or_else(|_| Err("checkpoint worker panicked".into()));
                                 let _ = completed.send(Message::Created(result, response));
                             });

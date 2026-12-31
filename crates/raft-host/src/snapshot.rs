@@ -1,10 +1,12 @@
 use crate::{Membership, Position, StateMachine};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 pub(crate) const MEMBERSHIP: &str = "RAFT-HOST-MEMBERSHIP";
 pub(crate) const MANIFEST: &str = "RAFT-HOST-MANIFEST";
@@ -88,7 +90,9 @@ pub(crate) struct Reference {
 pub(crate) struct Image {
     pub reference: Reference,
     pub directory: PathBuf,
-    lease: Arc<()>,
+    // A read-only inspection and its writer share one immutable generation.
+    // Only startup can reuse its check. Each transfer checks the source anew.
+    lease: Arc<OnceLock<()>>,
 }
 pub(crate) enum Retirement {
     Superseded,
@@ -115,9 +119,9 @@ impl Image {
         let image = Self {
             directory: root.join("checkpoints").join(&reference.generation),
             reference,
-            lease: Arc::new(()),
+            lease: Arc::default(),
         };
-        let manifest = image.validate()?;
+        let manifest = image.inspect()?;
         Ok((image, manifest))
     }
 
@@ -146,27 +150,27 @@ impl Image {
         self.manifest_checked().map_err(err)
     }
     pub(crate) fn manifest_checked(&self) -> io::Result<Manifest> {
-        let (_, digest) = hash_file(&self.directory.join(MANIFEST))?;
-        if digest != self.reference.digest {
+        let path = self.directory.join(MANIFEST);
+        if hash_file(&path)?.1 != self.reference.digest {
             return Err(invalid("checkpoint manifest digest mismatch"));
         }
-        let manifest: Manifest = bincode::deserialize_from(File::open(
-            self.directory.join(MANIFEST),
-        )?)
-        .map_err(|error| match *error {
-            bincode::ErrorKind::Io(e) if e.kind() != io::ErrorKind::UnexpectedEof => e,
-            malformed => invalid(malformed),
-        })?;
+        let manifest: Manifest = bincode::deserialize_from(io::BufReader::new(File::open(path)?))
+            .map_err(|error| match *error {
+                bincode::ErrorKind::Io(e) if e.kind() != io::ErrorKind::UnexpectedEof => e,
+                malformed => invalid(malformed),
+            })?;
         if manifest.group != self.reference.group || manifest.position != self.reference.position {
             return Err(invalid("checkpoint group/position mismatch"));
         }
         Ok(manifest)
     }
     pub(crate) fn read_membership(&self, manifest: &Manifest) -> io::Result<Membership> {
-        if !manifest.files.iter().any(|f| f.name == MEMBERSHIP) {
-            return Err(invalid("Raft checkpoint lacks membership"));
-        }
+        let entry = manifest.files.iter().find(|f| f.name == MEMBERSHIP)
+            .ok_or_else(|| invalid("Raft checkpoint lacks membership"))?;
         let bytes = fs::read(self.directory.join(MEMBERSHIP))?;
+        if bytes.len() as u64 != entry.length || digest_bytes(&bytes) != entry.digest {
+            return Err(invalid("checkpoint file RAFT-HOST-MEMBERSHIP corrupt"));
+        }
         let membership: Membership = crate::wire::decode(&bytes).map_err(invalid)?;
         membership.validate().map_err(invalid)?;
         if membership.index > self.reference.position.index {
@@ -174,9 +178,13 @@ impl Image {
         }
         Ok(membership)
     }
-    pub fn validate(&self) -> io::Result<Manifest> {
-        #[cfg(test)]
-        VALIDATIONS.set(VALIDATIONS.get() + 1);
+    /// Opening the journal needs the cut, seal and membership, even when
+    /// the working state already covers the checkpoint. Always check the
+    /// entire namespace and every length before handing off the lease.
+    fn inspect(&self) -> io::Result<Manifest> {
+        if !fs::symlink_metadata(&self.directory)?.is_dir() {
+            return Err(invalid("checkpoint path is not a directory"));
+        }
         let manifest = self.manifest_checked()?;
         let mut names = std::collections::BTreeSet::new();
         for entry in &manifest.files {
@@ -184,8 +192,7 @@ impl Image {
             if entry.name == MANIFEST || !names.insert(entry.name.clone()) {
                 return Err(invalid("duplicate/reserved checkpoint file"));
             }
-            let actual = hash_file(&self.directory.join(&entry.name))?;
-            if actual != (entry.length, entry.digest) {
+            if regular_file(&self.directory.join(&entry.name))?.len() != entry.length {
                 return Err(invalid(format!("checkpoint file {} corrupt", entry.name)));
             }
         }
@@ -195,7 +202,34 @@ impl Image {
         if actual_names != names {
             return Err(invalid("checkpoint has unmanifested files"));
         }
+        #[cfg(test)]
+        INSPECTIONS.set(INSPECTIONS.get() + 1);
         Ok(manifest)
+    }
+
+    pub fn validate(&self) -> io::Result<Manifest> {
+        let manifest = self.inspect()?;
+        for entry in &manifest.files {
+            self.verify_file(entry)?;
+        }
+        #[cfg(test)]
+        VALIDATIONS.set(VALIDATIONS.get() + 1);
+        Ok(manifest)
+    }
+
+    pub(crate) fn verify_file(&self, entry: &FileEntry) -> io::Result<()> {
+        if hash_file(&self.directory.join(&entry.name))? != (entry.length, entry.digest) {
+            return Err(invalid(format!("checkpoint file {} corrupt", entry.name)));
+        }
+        Ok(())
+    }
+
+    pub fn verify_recovery(&self) -> io::Result<()> {
+        if self.lease.get().is_none() {
+            self.validate()?;
+            let _ = self.lease.set(());
+        }
+        Ok(())
     }
 }
 pub(crate) struct Frozen {
@@ -261,7 +295,7 @@ pub(crate) fn freeze(
 }
 
 impl Frozen {
-pub fn finish(mut self, machine: &dyn StateMachine) -> Result<Image, String> {
+pub fn finish(mut self, machine: &dyn StateMachine, previous: Option<&Image>) -> Result<Image, String> {
     let directory = self.directory.clone();
     let position = self.position;
     let group = self.group;
@@ -280,7 +314,10 @@ pub fn finish(mut self, machine: &dyn StateMachine) -> Result<Image, String> {
             .map_err(err)?;
     }
     let mut files = Vec::new();
-    collect(&directory, &directory, &mut files)?;
+    let previous = previous
+        .filter(|image| image.reference.group == group && image.reference.position.index < position.index)
+        .and_then(Previous::inspect);
+    collect(&directory, &directory, &mut files, previous.as_ref())?;
     files.sort_by(|a, b| a.name.cmp(&b.name));
     let manifest = Manifest {
         group,
@@ -310,7 +347,7 @@ pub fn finish(mut self, machine: &dyn StateMachine) -> Result<Image, String> {
             digest,
             replaced: Vec::new(),
         },
-        lease: Arc::new(()),
+        lease: Arc::default(),
     })
 }
 }
@@ -323,12 +360,45 @@ fn sync_generation(directory: &Path) -> Result<(), String> {
     sync_dir(checkpoints.parent().ok_or("missing journal directory")?)
 }
 
-fn collect(root: &Path, directory: &Path, files: &mut Vec<FileEntry>) -> Result<(), String> {
+/// Borrow the published generation through the end of collection. Even if
+/// its manifest vanished or changed after open, we can hash the new cut.
+struct Previous<'a> {
+    directory: &'a Path,
+    tables: BTreeMap<String, (u64, [u8; 32])>,
+}
+
+impl<'a> Previous<'a> {
+    fn inspect(image: &'a Image) -> Option<Self> {
+        let manifest = image.inspect().ok()?;
+        let tables = manifest.files.into_iter()
+            .filter(|entry| entry.name.ends_with(".sst"))
+            .map(|entry| (entry.name, (entry.length, entry.digest)))
+            .collect();
+        Some(Self { directory: &image.directory, tables })
+    }
+
+    fn linked_table(&self, name: &str, path: &Path) -> Option<(u64, [u8; 32])> {
+        let &(length, digest) = self.tables.get(name)?;
+        // File numbers can repeat, and comparing with a saved inode number
+        // after unlink would permit inode reuse. Pin the old regular file
+        // while checking the other link. A copy, even a reflink, must hash.
+        let old = File::open(self.directory.join(name)).ok()?;
+        let before = old.metadata().ok()?;
+        let after = regular_file(path).ok()?;
+        (before.is_file() && before.nlink() > 1 && before.len() == length
+            && after.len() == length && before.dev() == after.dev() && before.ino() == after.ino())
+            .then_some((length, digest))
+    }
+}
+
+fn collect(
+    root: &Path, directory: &Path, files: &mut Vec<FileEntry>, previous: Option<&Previous<'_>>,
+) -> Result<(), String> {
     for entry in fs::read_dir(directory).map_err(err)? {
         let entry = entry.map_err(err)?;
         let ty = entry.file_type().map_err(err)?;
         if ty.is_dir() {
-            collect(root, &entry.path(), files)?;
+            collect(root, &entry.path(), files, previous)?;
         } else if ty.is_file() {
             let path = entry.path();
             let name = path
@@ -341,7 +411,10 @@ fn collect(root: &Path, directory: &Path, files: &mut Vec<FileEntry>) -> Result<
             if name == MANIFEST {
                 return Err("reserved checkpoint filename".into());
             }
-            let (length, digest) = hash_file(&path).map_err(err)?;
+            let (length, digest) = match previous.and_then(|old| old.linked_table(&name, &path)) {
+                Some(expected) => expected,
+                None => hash_file(&path).map_err(err)?,
+            };
             files.push(FileEntry {
                 name,
                 length,
@@ -364,10 +437,22 @@ pub(crate) fn safe_name(name: &str) -> Result<(), String> {
     }
     Ok(())
 }
-pub(crate) fn hash_file(path: &Path) -> io::Result<(u64, [u8; 32])> {
-    if !fs::symlink_metadata(path)?.is_file() {
+fn regular_file(path: &Path) -> io::Result<fs::Metadata> {
+    let metadata = fs::symlink_metadata(path)?;
+    if !metadata.is_file() {
         return Err(invalid("checkpoint path is not a regular file"));
     }
+    Ok(metadata)
+}
+
+fn digest_bytes(bytes: &[u8]) -> [u8; 32] {
+    #[cfg(test)]
+    HASHED_BYTES.set(HASHED_BYTES.get() + bytes.len());
+    Sha256::digest(bytes).into()
+}
+
+pub(crate) fn hash_file(path: &Path) -> io::Result<(u64, [u8; 32])> {
+    regular_file(path)?;
     let mut file = File::open(path)?;
     let mut buffer = vec![0u8; 1 << 20];
     let mut digest = Sha256::new();
@@ -378,6 +463,8 @@ pub(crate) fn hash_file(path: &Path) -> io::Result<(u64, [u8; 32])> {
             break;
         }
         digest.update(&buffer[..count]);
+        #[cfg(test)]
+        HASHED_BYTES.set(HASHED_BYTES.get() + count);
         length = length
             .checked_add(count as u64)
             .ok_or_else(|| invalid("checkpoint file length overflow"))?;
@@ -431,7 +518,7 @@ impl Incoming {
                     digest,
                     replaced: Vec::new(),
                 },
-                lease: Arc::new(()),
+                lease: Arc::default(),
             },
             open_file: None,
             received: std::collections::BTreeMap::new(),
@@ -528,7 +615,7 @@ impl Incoming {
     ) -> Result<Option<Image>, String> {
         // Files remain private and have one writer. Hashing each received
         // chunk avoids a second whole-checkpoint read on the staging RPC.
-        // Recovery independently hashes each persisted image under the journal lease.
+        // Recovery independently hashes a persisted image before restoring it.
         self.validate_received()?;
         let manifest = self.image.manifest()?;
         let members = self.image.read_membership(&manifest).map_err(err)?;
@@ -672,7 +759,9 @@ fn inventory(
 
 #[cfg(test)]
 thread_local! {
+    pub(crate) static INSPECTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static VALIDATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static HASHED_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static FAIL_SYNC: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
 }
 
@@ -763,6 +852,79 @@ mod tests {
     }
 
     #[test]
+    fn only_a_live_link_to_an_immutable_manifest_table_can_skip_hashing() {
+        let root = Directory::new();
+        let mut incoming = staged(&root.0);
+        incoming.chunk("table.sst".into(), 0, b"rows", true).unwrap();
+        let image = &mut incoming.image;
+        let old = image.directory.join("table.sst");
+        let marker = image.directory.join("CURRENT");
+        fs::write(&marker, b"data").unwrap();
+        let mut manifest = image.manifest().unwrap();
+        manifest.files.push(FileEntry {
+            name: "CURRENT".into(),
+            length: 4,
+            digest: Sha256::digest(b"data").into(),
+        });
+        let bytes = bincode::serialize(&manifest).unwrap();
+        fs::write(image.directory.join(MANIFEST), &bytes).unwrap();
+        image.reference.digest = Sha256::digest(&bytes).into();
+
+        let new = Directory::new();
+        let table = new.0.join("table.sst");
+        fs::hard_link(&old, &table).unwrap();
+        fs::hard_link(&marker, new.0.join("CURRENT")).unwrap();
+        let collected = |previous: Option<&Previous<'_>>, hashed| {
+            HASHED_BYTES.set(0);
+            let mut files = Vec::new();
+            collect(&new.0, &new.0, &mut files, previous).unwrap();
+            assert_eq!(HASHED_BYTES.get(), hashed);
+            assert_eq!(files.len(), 2);
+            files.into_iter().find(|f| f.name == "table.sst").unwrap().digest
+        };
+        let prior = Previous::inspect(image).unwrap();
+        let expected = manifest.files[0].digest;
+        assert_eq!(collected(None, 8), expected);
+        assert_eq!(collected(Some(&prior), 4), expected);
+
+        // Carry the original expectation forward even across undetected
+        // in-place damage. A fresh hash would bless the damaged bytes.
+        fs::write(&table, b"evil").unwrap();
+        assert_eq!(collected(Some(&prior), 4), expected);
+        assert!(image.validate().is_err());
+        fs::write(&table, b"rows").unwrap();
+        fs::remove_file(&table).unwrap();
+        fs::copy(&old, &table).unwrap();
+        assert_eq!(collected(Some(&prior), 8), expected);
+        fs::remove_file(&table).unwrap();
+        fs::hard_link(&old, &table).unwrap();
+        fs::write(image.directory.join(MANIFEST), b"invalid").unwrap();
+        assert!(Previous::inspect(image).is_none());
+        fs::write(image.directory.join(MANIFEST), bytes).unwrap();
+        // A cached manifest alone cannot authorize a recycled file number.
+        fs::remove_file(&old).unwrap();
+        assert!(Previous::inspect(image).is_none());
+        assert_eq!(collected(Some(&prior), 8), expected);
+        fs::write(&old, b"fake").unwrap();
+        assert_eq!(collected(Some(&prior), 8), expected);
+        fs::remove_file(&old).unwrap();
+        fs::hard_link(&table, &old).unwrap();
+        fs::write(&table, b"longer").unwrap();
+        assert_ne!(collected(Some(&prior), 10), expected);
+    }
+
+    #[test]
+    fn incoming_damage_stops_before_authorization_or_application_staging() {
+        let root = Directory::new();
+        let mut incoming = staged(&root.0);
+        incoming.chunk("table.sst".into(), 0, b"evil", true).unwrap();
+        let result = incoming.finish(&crate::offline::tests::Machine::default(), |_, _| {
+            panic!("corrupt image reached authorization")
+        });
+        assert_eq!(result.err().as_deref(), Some("checkpoint file table.sst missing or corrupt"));
+    }
+
+    #[test]
     fn first_checkpoint_needs_both_parent_syncs_on_sender_and_receiver() {
         let machine = crate::offline::tests::Machine::default();
         let at = Position { index: 1, term: 1 };
@@ -776,7 +938,7 @@ mod tests {
         let local = |root: &Path| {
             freeze(root, 9, at, &machine, &members, [0; 32], Default::default())
                 .unwrap()
-                .finish(&machine)
+                .finish(&machine, None)
         };
         let source = Directory::new();
         let image = local(&source.0).unwrap();

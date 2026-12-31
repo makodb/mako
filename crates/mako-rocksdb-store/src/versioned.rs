@@ -310,6 +310,21 @@ impl RocksBlobs {
             .collect()
     }
 
+    /// Table names in the native manifest, relative to this generation.
+    pub fn family_tables(&self, family: &str) -> Result<std::collections::BTreeSet<String>, BlobError> {
+        self.db
+            .live_files()
+            .map_err(error)?
+            .into_iter()
+            .filter(|file| file.column_family_name == family)
+            .map(|file| {
+                table_name(&file.name)
+                    .map(str::to_owned)
+                    .ok_or_else(|| BlobError::corruption("invalid native table filename".into()))
+            })
+            .collect()
+    }
+
     /// Drain dirty memtables one at a time. Include metadata so an idle
     /// family need not keep a shared WAL live. New tables and later writes
     /// can wait for the next pass. No family lock spans the native wait.
@@ -474,7 +489,77 @@ pub(super) fn history_key(internal: &[u8]) -> Result<(&[u8], &Timestamp), BlobEr
     ))
 }
 
+fn table_name(name: &str) -> Option<&str> {
+    let name = name.strip_prefix('/').unwrap_or(name);
+    (name.ends_with(".sst") && !name.contains('/')).then_some(name)
+}
+
 impl Snapshot {
+    /// A snapshot can be compared by its SSTs only if they contain *all*
+    /// its rows. In particular a read-only open may have replayed a WAL.
+    fn row_tables(&self, metadata: &str) -> Option<Vec<rocksdb::LiveFile>> {
+        let store = self.lease.borrow_owner();
+        #[cfg(feature = "s3-sim")]
+        if store.cloud.is_some() {
+            return None;
+        }
+        for family in store.row_families(metadata) {
+            let cf = store.family(&family).ok()?;
+            for property in [
+                rocksdb::properties::NUM_ENTRIES_ACTIVE_MEM_TABLE,
+                rocksdb::properties::NUM_IMMUTABLE_MEM_TABLE,
+            ] {
+                if store.db.property_int_value_cf(&cf, property).ok()? != Some(0) {
+                    return None;
+                }
+            }
+        }
+        let mut files = store.db.live_files().ok()?;
+        // A writer racing any of the observations may have flushed entries
+        // above the pinned view. Fall back to iterating the snapshot.
+        if store.db.latest_sequence_number() != self.lease.borrow_dependent().sequence_number() {
+            return None;
+        }
+        files.retain(|file| file.column_family_name != metadata);
+        Some(files)
+    }
+
+    /// Sufficient evidence for a freshly frozen copy. A rename, copy,
+    /// compaction or inaccessible table falls back to a logical comparison.
+    pub fn linked_row_tables(
+        &self,
+        other: &Self,
+        metadata: &str,
+    ) -> Option<std::collections::BTreeSet<String>> {
+        use std::os::unix::fs::MetadataExt;
+        let left = self.row_tables(metadata)?;
+        let right = other.row_tables(metadata)?;
+        let same = left.len() == right.len()
+            && left.iter().zip(right).all(|(a, b)| {
+                if a.column_family_name != b.column_family_name
+                    || a.name != b.name
+                    || a.level != b.level
+                    || a.size != b.size
+                {
+                    return false;
+                }
+                let Some(name) = table_name(&a.name) else { return false };
+                // The image retains its link while a live compaction may
+                // unlink the working name. Never rely on a saved inode.
+                let stat = |view: &Self| {
+                    std::fs::symlink_metadata(view.lease.borrow_owner().path.join(name))
+                };
+                let (Ok(x), Ok(y)) = (stat(self), stat(other)) else { return false };
+                x.is_file() && y.is_file() && x.nlink() > 1 && y.nlink() > 1
+                    && x.len() == a.size as u64 && y.len() == x.len()
+                    && x.dev() == y.dev() && x.ino() == y.ino()
+            });
+        if !same {
+            return None;
+        }
+        left.iter().map(|f| table_name(&f.name).map(str::to_owned)).collect()
+    }
+
     /// Request both passes on the same leased generation as the estimate.
     pub fn compact_history_range(
         &self,
@@ -562,6 +647,52 @@ mod tests {
     use super::*;
 
     use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn only_identical_tables_covering_both_snapshots_can_replace_a_row_scan() {
+        let root = std::env::temp_dir().join(format!("mako-link-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let live = Arc::new(RocksBlobs::open_rows(
+            &root.join("live"), "meta", Durability::Sync, BlockLayout::Default, true,
+        ).unwrap());
+        let write = |t: u128| {
+            live.write_versioned(
+                &[Put {
+                    family: "default", key: b"row", value: b"value", timestamp: t.to_be_bytes(),
+                }],
+                "meta", &[],
+            ).unwrap();
+        };
+        write(1);
+        live.flush().unwrap();
+        let image = root.join("image");
+        live.checkpoint(&image).unwrap();
+        let inspect = |path: &Path| {
+            Arc::new(RocksBlobs::inspect_rows(path, "meta", BlockLayout::Default).unwrap())
+                .snapshot().unwrap()
+        };
+        assert_eq!(live.family_tables("default").unwrap().len(), 1);
+        let before = live.snapshot().unwrap();
+        let frozen = inspect(&image);
+        assert_eq!(before.linked_row_tables(&frozen, "meta").unwrap(), live.family_tables("default").unwrap());
+
+        let copy = root.join("copy");
+        std::fs::create_dir(&copy).unwrap();
+        for file in std::fs::read_dir(&image).unwrap() {
+            let file = file.unwrap();
+            std::fs::copy(file.path(), copy.join(file.file_name())).unwrap();
+        }
+        assert!(before.linked_row_tables(&inspect(&copy), "meta").is_none());
+        write(2);
+        // The old snapshot no longer describes the latest sequence. The
+        // new snapshot includes a memtable missing from the file list.
+        assert!(before.linked_row_tables(&frozen, "meta").is_none());
+        assert!(live.snapshot().unwrap().linked_row_tables(&frozen, "meta").is_none());
+        live.flush().unwrap();
+        assert!(live.snapshot().unwrap().linked_row_tables(&frozen, "meta").is_none());
+        drop((before, frozen, live));
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     struct Tagged;
     impl CollapsedRow for Tagged {

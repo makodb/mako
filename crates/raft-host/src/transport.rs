@@ -371,6 +371,9 @@ fn send_snapshot(
     permit: BytePermit,
 ) -> Result<Response, String> {
     let SnapshotOffer { image, term, fingerprint } = offer;
+    // Validate on the snapshot worker before Begin. Starting the receiver's
+    // idle timer first could expire the transfer while we read a large image.
+    let manifest = image.validate().map_err(|e| e.to_string())?;
     let transfer = counter
         .checked_add(1)
         .ok_or("snapshot transfer ID exhausted")?;
@@ -399,7 +402,6 @@ fn send_snapshot(
     if !matches!(begin, Response::Snapshot { accepted: true, .. }) {
         return Ok(begin);
     }
-    let manifest = image.manifest()?;
     let files = std::iter::once(snapshot::MANIFEST.to_owned())
         .chain(manifest.files.into_iter().map(|f| f.name));
     for file in files {

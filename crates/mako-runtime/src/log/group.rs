@@ -298,7 +298,7 @@ pub(crate) fn inspect(
         .map(|h| h.position.index)
         .max()
         .unwrap_or(0);
-    let log = ownership::inspect_pair(mode, placement, seed, &binding(ids)?, bootstrap, position)?;
+    let log = ownership::inspect_pair(mode, placement, seed, &binding(ids)?, bootstrap, position, None)?;
     if log.group() != group {
         return Err(corrupt("group ID differs from journal"));
     }
@@ -310,6 +310,9 @@ pub(crate) fn inspect(
     let mut local: BTreeMap<_, _> = ids.keys().map(|&id| (id, Position::default())).collect();
     let mut first = 1;
     if let Some((p, directory)) = log.checkpoint() {
+        // The shared cursor is restored from the catalog. A high position
+        // in one member cannot tell us which siblings still need an install.
+        log.verify_checkpoint().map_err(journal_error)?;
         checkpoint::inspect_cut(directory, p, catalog, data, &mut local, &log)?;
         first = p
             .index

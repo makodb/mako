@@ -113,6 +113,7 @@ fn verify_source(
     let (cut, path) = journal
         .checkpoint()
         .ok_or_else(|| ownership::corrupt("rebuild requires a published covering checkpoint"))?;
+    journal.verify_checkpoint().map_err(ownership::journal_error)?;
     let image = ownership::checkpoint(path, token.owner, true, cut, schema, None)?;
     // An older floor cannot be reconstructed from a later cumulative hash.
     // Its user-issued descriptor must have been enrolled by this journal.

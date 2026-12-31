@@ -226,6 +226,21 @@ impl Evidence {
         crate::distributed::read_metadata(&self.rocks)
     }
 
+    /// Files backing a read-only inspection of the immutable metadata family.
+    pub fn metadata_tables(&self) -> Result<std::collections::BTreeSet<String>> {
+        Ok(self.rocks.native.family_tables(META)?)
+    }
+
+    /// Under both controller leases, decide whether an exact-tip reopen
+    /// can keep its existing rows. Any uncertainty requires a full check.
+    /// The caller still authenticates the image metadata and compares it
+    /// with the working state before either writer is admitted.
+    pub fn linked_checkpoint_rows(&self, path: &Path) -> Option<std::collections::BTreeSet<String>> {
+        let native = RocksBlobs::inspect_rows(path, META, BlockLayout::Default).ok()?;
+        let image = Store::from_native(Arc::new(native)).ok()?;
+        crate::checkpoint::linked_row_tables(&self.rocks, &image)
+    }
+
     /// The receipt is in the same atomic write as APPLIED and the row changes.
     pub fn fingerprint(&self, index: u64) -> Result<(u64, [u8; 32])> {
         fingerprint(&self.rocks, index)

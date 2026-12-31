@@ -107,6 +107,11 @@ pub trait StateMachine: Send + Sync + 'static {
         self.validate_origin(path, at, origin, fingerprint)
             .map_err(HostError::Corruption)
     }
+    /// At an exact match, restore only compares the two views and keeps
+    /// the working rows. An install always requires the complete image.
+    fn reuses_materialized_tip(&self) -> bool {
+        false
+    }
     fn restore_checkpoint(&self, path: &Path, at: Position) -> Result<(), HostError> {
         self.validate_checkpoint(path, at)
             .map_err(HostError::Storage)?;

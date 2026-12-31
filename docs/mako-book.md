@@ -351,9 +351,9 @@ controls separately from active HLC controls.
 
 <!-- component-inventory:start -->
 
-Counted 43 accounting units across 4,840 owned source files:
-**889,778 nonblank lines**
-and 961,058 physical lines including blanks. Excluded
+Counted 43 accounting units across 4,841 owned source files:
+**890,534 nonblank lines**
+and 961,855 physical lines including blanks. Excluded
 627 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
@@ -365,10 +365,10 @@ and 961,058 physical lines including blanks. Excluded
 | `mako-mongodb-collation` | 326 | 311 | 0 | 0 | 15 | 0 | 0 / 1 | 12 |
 | `mako-mongodb-compression` | 321 | 309 | 0 | 0 | 12 | 0 | 0 / 1 | 8 |
 | `mako-mongodb-decimal` | 262 | 206 | 0 | 0 | 56 | 0 | 0 / 1 | 9 |
-| `mako-rocksdb` | 18,089 | 3,671 | 14,389 | 0 | 29 | 0 | 3 / 0 | 196 |
+| `mako-rocksdb` | 18,256 | 3,671 | 14,556 | 0 | 29 | 0 | 3 / 0 | 196 |
 | `mako-rocksdb-cloud` | 1,944 | 988 | 649 | 0 | 307 | 0 | 0 / 2 | 14 |
-| `mako-rocksdb-store` | 3,194 | 2,178 | 1,016 | 0 | 0 | 0 | 1 / 1 | 75 |
-| `mako-runtime` | 51,654 | 28,141 | 22,921 | 0 | 592 | 0 | 9 / 2 | 410 |
+| `mako-rocksdb-store` | 3,319 | 2,303 | 1,016 | 0 | 0 | 0 | 1 / 1 | 77 |
+| `mako-runtime` | 51,691 | 28,178 | 22,921 | 0 | 592 | 0 | 9 / 2 | 410 |
 | `mako-sharding` | 31,862 | 16,122 | 2,587 | 13,047 | 106 | 0 | 0 / 1 | 1,025 |
 | `mako-spec-observer` | 253 | 0 | 253 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `mako-storage-api` | 1,651 | 567 | 1,084 | 0 | 0 | 0 | 1 / 5 | 62 |
@@ -385,10 +385,10 @@ and 961,058 physical lines including blanks. Excluded
 | `native-storage-support` | 9,429 | 9,417 | 0 | 0 | 12 | 0 | 0 / 0 | 0 |
 | `protocol-models` | 18,926 | 0 | 0 | 18,245 | 681 | 0 | 0 / 0 | 0 |
 | `raft-core` | 17,496 | 10,330 | 1,170 | 5,996 | 0 | 0 | 0 / 2 | 523 |
-| `raft-host` | 18,728 | 12,627 | 5,328 | 773 | 0 | 0 | 3 / 2 | 246 |
+| `raft-host` | 19,092 | 12,991 | 5,328 | 773 | 0 | 0 | 3 / 2 | 251 |
 | `raft-replay` | 1,307 | 1,167 | 140 | 0 | 0 | 0 | 1 / 0 | 17 |
 | `raft-store` | 6,133 | 4,601 | 1,532 | 0 | 0 | 0 | 1 / 1 | 211 |
-| `repository-tooling` | 24,931 | 0 | 2,593 | 0 | 22,338 | 0 | 0 / 0 | 0 |
+| `repository-tooling` | 24,963 | 0 | 2,593 | 0 | 22,370 | 0 | 0 / 0 | 0 |
 | `shard-host-core` | 894 | 894 | 0 | 0 | 0 | 0 | 0 / 1 | 66 |
 | `srpc` | 37,742 | 20,040 | 16,358 | 0 | 1,228 | 116 | 0 / 4 | 1,209 |
 | `srpc-bench` | 304 | 0 | 0 | 0 | 304 | 0 | 1 / 0 | 0 |
@@ -398,10 +398,10 @@ and 961,058 physical lines including blanks. Excluded
 | `sto-core` | 40,688 | 25,655 | 12,834 | 1,294 | 905 | 0 | 0 / 9 | 932 |
 | `sto-masstree` | 5,970 | 2,572 | 3,081 | 0 | 317 | 0 | 2 / 1 | 115 |
 | `sto-masstree-api` | 2,054 | 1,130 | 913 | 0 | 11 | 0 | 3 / 1 | 57 |
-| `sto-rocksdb` | 12,458 | 7,933 | 3,804 | 721 | 0 | 0 | 2 / 3 | 296 |
+| `sto-rocksdb` | 12,489 | 7,964 | 3,804 | 721 | 0 | 0 | 2 / 3 | 298 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,048 | 0 | 8,048 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **889,778** | **369,516** | **345,797** | **51,365** | **122,984** | **116** | | |
+| **Total** | **890,534** | **370,073** | **345,964** | **51,365** | **123,016** | **116** | | |
 
 #### Declared local production dependencies
 
@@ -476,7 +476,7 @@ in the JSON. These are selected cross-component traits, not every public trait.
 | [`src/srpc/rpc/channel.rs`](../src/srpc/rpc/channel.rs) | `ChannelConnectionBase` | 9 |
 | [`src/srpc/rpc/channel.rs`](../src/srpc/rpc/channel.rs) | `ChannelListenerBase` | 6 |
 | [`src/srpc/rpc/channel.rs`](../src/srpc/rpc/channel.rs) | `ChannelFactoryBase` | 3 |
-| [`crates/raft-host/src/lib.rs`](../crates/raft-host/src/lib.rs) | `StateMachine` | 17 |
+| [`crates/raft-host/src/lib.rs`](../crates/raft-host/src/lib.rs) | `StateMachine` | 18 |
 | [`src/cluster/storage.rs`](../src/cluster/storage.rs) | `Source` | 1 |
 | [`src/cluster/storage.rs`](../src/cluster/storage.rs) | `Store` | 4 |
 | [`src/cluster/transfer.rs`](../src/cluster/transfer.rs) | `RawStore` | 3 |
@@ -492,11 +492,11 @@ This table uses the Source category, so inline tests and proofs remain included.
 | [`src/srpc/reactor/reactor.rs`](../src/srpc/reactor/reactor.rs) | 5,247 |
 | [`crates/mako-mongodb/src/document.rs`](../crates/mako-mongodb/src/document.rs) | 4,880 |
 | [`crates/sto-core/src/transaction.rs`](../crates/sto-core/src/transaction.rs) | 4,358 |
-| [`crates/raft-host/src/runtime.rs`](../crates/raft-host/src/runtime.rs) | 3,557 |
+| [`crates/raft-host/src/runtime.rs`](../crates/raft-host/src/runtime.rs) | 3,558 |
 | [`src/srpc/rpc/client.rs`](../src/srpc/rpc/client.rs) | 3,273 |
 | [`src/deptran/raft/core/src/node.rs`](../src/deptran/raft/core/src/node.rs) | 3,006 |
 | [`src/masstree/json.hh`](../src/masstree/json.hh) | 2,900 |
-| [`crates/mako-runtime/src/log.rs`](../crates/mako-runtime/src/log.rs) | 2,659 |
+| [`crates/mako-runtime/src/log.rs`](../crates/mako-runtime/src/log.rs) | 2,663 |
 | [`src/mako/storage/mtree_abi.cc`](../src/mako/storage/mtree_abi.cc) | 2,566 |
 | [`crates/sto-core/src/lock.rs`](../crates/sto-core/src/lock.rs) | 2,496 |
 | [`crates/sto-core/src/direct_commit.rs`](../crates/sto-core/src/direct_commit.rs) | 2,357 |
@@ -1340,6 +1340,25 @@ that change until a newer one appears in the journal suffix. At equal
 positions recovery also compares retained row versions, transaction
 outcomes, sessions and their replies, settings and the cutoff. Different
 physical compaction schedules can leave obsolete versions on one copy.
+
+Opening always checks the journal reference, manifest digest, membership,
+file inventory and lengths. With a newer working state, the single-database
+runtime verifies the checkpoint metadata it needs for the history check.
+At the exact cut it can also keep the working rows if it proves they share
+all their storage with the checkpoint. A group recovers its shared catalog
+and may have to install individual members, so it checks the entire image.
+Damage to an unused file can remain undetected until the image is needed.
+The host verifies the entire image before recovering state from it or
+starting a transfer. The receiver hashes the incoming bytes and checks each
+digest, length and the inventory before staging the installation.
+
+When sealing a checkpoint, the host carries forward an SST digest only if
+the previous manifest still authenticates the same path and length and the
+two names are hard links to the same file. It hashes every other file.
+An equal-position comparison can establish row equality from identical
+linked tables when both snapshots cover all writes, have no pending row
+writes in memory and use the same history cutoff. Otherwise it compares
+the retained versions. Metadata is compared in either case.
 
 Opening checks the data against the journal history. Keep data and journal
 together when restoring a database. Explicit rebuild descriptors are enrolled

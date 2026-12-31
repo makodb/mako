@@ -54,7 +54,7 @@ impl Contents {
         })
     }
 
-    fn digest(&self, first: u64) -> Result<[u8; 32]> {
+    fn digest(&self, first: u64, shared_rows: bool) -> Result<[u8; 32]> {
         use crate::recovery::{CONTINUATION, DATABASE_ID, PROTOCOL_BASE, RECEIPT_BASE};
         use sha2::{Digest, Sha256};
         let mut hash = Sha256::new();
@@ -81,6 +81,9 @@ impl Contents {
         )?;
         for family in &self.families {
             entry(1, family.as_bytes(), &[]);
+            if shared_rows {
+                continue;
+            }
             let mut covered: Option<Vec<u8>> = None;
             self.snapshot.scan_versions::<Error>(family, b"", None, |key, bytes, suffix| {
                 if covered.as_deref() == Some(key) {
@@ -104,16 +107,33 @@ impl Contents {
         Ok(hash.finalize().into())
     }
 
+    fn linked_row_tables(&self, other: &Self) -> Option<std::collections::BTreeSet<String>> {
+        if self.families != other.families || self.cutoff != other.cutoff {
+            return None;
+        }
+        self.snapshot.linked_row_tables(&other.snapshot, crate::layout::META)
+    }
+
     fn verify(&self, image: &RocksBlobs) -> Result<()> {
         let other = Self::capture(image)?;
         let first = self.base.max(other.base);
-        if self.digest(first)? != other.digest(first)? {
+        // The native checkpoint links immutable row tables. Sealing edits
+        // only metadata. Compare that metadata in full even when both
+        // pinned views necessarily see exactly the same row versions.
+        let shared_rows = self.linked_row_tables(&other).is_some();
+        if self.digest(first, shared_rows)? != other.digest(first, shared_rows)? {
             return Err(Error::Corruption(
                 "journal history mismatch in equal-position checkpoint contents".into(),
             ));
         }
         Ok(())
     }
+}
+
+pub(crate) fn linked_row_tables(
+    live: &RocksBlobs, image: &RocksBlobs,
+) -> Option<std::collections::BTreeSet<String>> {
+    Contents::capture(live).ok()?.linked_row_tables(&Contents::capture(image).ok()?)
 }
 
 pub(crate) fn verify_same_contents(left: &RocksBlobs, right: &RocksBlobs) -> Result<()> {

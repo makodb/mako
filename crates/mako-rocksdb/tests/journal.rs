@@ -1841,5 +1841,9 @@ mod allocation;
 mod bootstrap;
 
 #[cfg(feature = "native-fixtures")]
+#[path = "journal/checkpoints.rs"]
+mod checkpoints;
+
+#[cfg(feature = "native-fixtures")]
 #[path = "journal/retained.rs"]
 mod retained;

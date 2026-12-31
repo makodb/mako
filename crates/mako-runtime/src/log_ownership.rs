@@ -166,7 +166,20 @@ impl Head {
         // Inspect the immutable authority itself. A selected install-N-T
         // generation may have advanced or come from a different history.
         let frozen = journal.checkpoint().map(|(p, path)| {
+            // A covered checkpoint supplies only the metadata family.
+            // Authenticate the native file map and WAL before opening it,
+            // then its metadata SSTs before accepting any evidence. A
+            // restore or an exact-tip comparison has already checked its
+            // inputs during paired inspection.
+            if self.position.index > p.index {
+                journal.verify_checkpoint_files(native_header).map_err(journal_error)?;
+            }
             let image = checkpoint(path, owner, sync, p, identity, selected)?;
+            if self.position.index > p.index {
+                let tables = image.metadata_tables().map_err(data_error)?;
+                journal.verify_checkpoint_files(|name| tables.contains(name))
+                    .map_err(journal_error)?;
+            }
             if image.initial_state_id().map_err(data_error)? != journal.initial_state() {
                 return Err(corrupt("journal checkpoint baseline mismatch"));
             }
@@ -216,7 +229,7 @@ impl Head {
                 return Err(corrupt("history settings disagree with journal receipt"));
             }
         }
-        journal.verify_applied(
+        journal.verify_applied_receipts(
             self.position,
             |index| {
                 if index == self.position.index {
@@ -225,7 +238,7 @@ impl Head {
                     previous(index)
                 }
             },
-            |p, _| {
+            |p| {
                 let (_, image) = frozen.ok_or_else(|| corrupt("missing journal checkpoint"))?;
                 Ok(move |index| {
                     if index != 0 && index < p.index {
@@ -461,6 +474,11 @@ fn single(
     ))
 }
 
+fn native_header(name: &str) -> bool {
+    matches!(name, "STO-CHECKPOINT" | "CURRENT" | "IDENTITY")
+        || name.starts_with("MANIFEST-") || name.ends_with(".log")
+}
+
 /// Inspect an existing journal as such. A pending marker is permission to
 /// inspect a nonzero sequence, not permission to open a writer on it.
 pub(super) fn inspect_pair(
@@ -470,6 +488,7 @@ pub(super) fn inspect_pair(
     database: &[u8],
     bootstrap: &Bootstrap,
     applied: u64,
+    selected: Option<&Inspection>,
 ) -> Result<PlannedJournal> {
     if bootstrap.pending {
         match mode {
@@ -477,9 +496,20 @@ pub(super) fn inspect_pair(
             Mode::Raft(c) => c.create = false,
         }
     }
-    inspect_journal(mode, placement, seed, database)?
-        .plan_open(bootstrap, database, applied)
-        .map_err(journal_error)
+    let mut journal = inspect_journal(mode, placement, seed, database)?;
+    // At the exact tip the single-store restore keeps CURRENT. Prove the
+    // two row sets identical before skipping any file checks. Head::verify
+    // still compares the complete metadata and history before opening.
+    if let (Some(data), Some((cut, path))) = (selected, journal.checkpoint()) {
+        let live = data.evidence.position().map_err(data_error)?;
+        if cut.index == applied && cut.index == live.index && cut.term == live.term {
+            journal.verify_checkpoint_files(native_header).map_err(journal_error)?;
+            if let Some(rows) = data.evidence.linked_checkpoint_rows(path) {
+                journal.verify_materialized_tip(cut, &rows).map_err(journal_error)?;
+            }
+        }
+    }
+    journal.plan_open(bootstrap, database, applied).map_err(journal_error)
 }
 
 pub(crate) enum Request<'a> {
@@ -616,7 +646,7 @@ pub(crate) fn inspect(
     }
     let journal = if existing {
         let seed = view.initial_state_id().map_err(data_error)?;
-        let journal = inspect_pair(mode, placement, seed, &id, &bootstrap, head.position.index)?;
+        let journal = inspect_pair(mode, placement, seed, &id, &bootstrap, head.position.index, Some(&data))?;
         head.verify(&journal, owner, sync, identity, Some(&data), |i| {
             receipt(view, i)
         })?;
@@ -722,7 +752,7 @@ pub(super) fn bind(
         return Ok(plan);
     }
     let seed = application.initial_state_id().map_err(engine)?;
-    let journal = inspect_pair(mode, placement, seed, &id, &bootstrap, p.index)?;
+    let journal = inspect_pair(mode, placement, seed, &id, &bootstrap, p.index, None)?;
     let index = Index::from_metadata(
         application.metadata().map_err(engine)?,
         p,

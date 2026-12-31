@@ -667,6 +667,7 @@ impl Inner {
             return Ok(status.checkpoint);
         }
         let seal = opened.checked.history.seal(cut.index).map_err(HostError::Corruption)?;
+        let previous = opened.checked.image.clone();
         self.status.write().log.checkpointing = true;
         let frozen = crate::snapshot::freeze(
             &self.config.directory, self.config.group, cut, &*self.machine,
@@ -675,7 +676,7 @@ impl Inner {
         drop(guard);
         let mut saving = false;
         let result: Result<(), String> = (|| {
-            let image = frozen?.finish(&*self.machine)?;
+            let image = frozen?.finish(&*self.machine, previous.as_ref())?;
             let manifest = image.manifest()?;
             let validated = manifest.position == cut && manifest.seal == seal;
             let name = match raft_store::images::write(

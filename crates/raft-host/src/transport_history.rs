@@ -9,6 +9,42 @@ use crate::{
 use std::time::{Duration, Instant};
 
 #[test]
+fn a_damaged_snapshot_never_starts_a_transfer() {
+    use crate::{Membership, StateMachine};
+    use srpc::request_queue::ByteBudget;
+    use std::fs;
+
+    let root = std::env::temp_dir().join(format!("raft-send-check-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let machine = Machine::default();
+    let at = Position { index: 1, term: 1 };
+    machine.apply(at, Some(b"rows")).unwrap();
+    let membership = Membership::bootstrap(vec![Peer {
+        id: 1, address: "127.0.0.1:1".into(), endpoint: String::new(),
+    }]).unwrap();
+    let image = snapshot::freeze(&root, 55, at, &machine, &membership, [0; 32], Default::default())
+        .unwrap().finish(&machine, None).unwrap();
+    image.verify_recovery().unwrap();
+    let file = image.directory.join("state");
+    let mut bytes = fs::read(&file).unwrap();
+    *bytes.last_mut().unwrap() ^= 1;
+    fs::write(file, bytes).unwrap();
+    let poll = PollThread::create();
+    let client = Client::create(poll.clone());
+    let mut counter = 0;
+    let result = send_snapshot(
+        &client, &Config::default(), 2,
+        SnapshotOffer { image, term: 1, fingerprint: Some([0; 32]) },
+        &Isolation::default(), (0, &mut counter), ByteBudget::new(1).reserve(1).unwrap(),
+    );
+    drop(client);
+    poll.shutdown();
+    assert_eq!(result.err().as_deref(), Some("checkpoint file state corrupt"));
+    assert_eq!(counter, 0);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn disconnected_peer_does_not_queue_raft_requests_for_replay() {
     let poll = PollThread::create();
     let client = Client::create(poll.clone());
