@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "metric": "nonblank physical source lines including comments",
-  "source_sha256": "55be614343544f4a56c6f96dacfeae115aecc3cbead4d024b8846a7f0983cabd",
+  "source_sha256": "e7fea9a5dcaa7a91fd3159708453c70af18d462db30a24c4275ec5ba67992a50",
   "components": {
     "historical-models": {
       "path": "tla",
@@ -183,13 +183,13 @@
       "path": "crates/mako-runtime",
       "kind": "cargo",
       "source": 28573,
-      "tests": 22974,
+      "tests": 22962,
       "proofs": 0,
       "auxiliary": 592,
       "generated": 0,
       "files": 105,
-      "lines": 53197,
-      "nloc": 52139,
+      "lines": 53185,
+      "nloc": 52127,
       "pub_hits": 413,
       "out": [
         "mako-sharding",
@@ -5776,7 +5776,7 @@
     {"path": "crates/mako-runtime/tests/support/session_recovery.rs", "component": "mako-runtime", "category": "tests", "lines": 1351, "nloc": 1303, "pub_hits": 0},
     {"path": "crates/mako-runtime/tests/support/session_vote.rs", "component": "mako-runtime", "category": "tests", "lines": 25, "nloc": 24, "pub_hits": 0},
     {"path": "crates/mako-runtime/tests/support/shard_history.rs", "component": "mako-runtime", "category": "tests", "lines": 432, "nloc": 421, "pub_hits": 0},
-    {"path": "crates/mako-runtime/tests/support/truncation.rs", "component": "mako-runtime", "category": "tests", "lines": 206, "nloc": 201, "pub_hits": 0},
+    {"path": "crates/mako-runtime/tests/support/truncation.rs", "component": "mako-runtime", "category": "tests", "lines": 194, "nloc": 189, "pub_hits": 0},
     {"path": "crates/mako-runtime/tests/transaction_process.rs", "component": "mako-runtime", "category": "tests", "lines": 313, "nloc": 307, "pub_hits": 0},
     {"path": "crates/mako-storage-api/src/conformance.rs", "component": "mako-storage-api", "category": "tests", "lines": 488, "nloc": 475, "pub_hits": 0},
     {"path": "crates/mako-storage-api/src/lib.rs", "component": "mako-storage-api", "category": "source", "lines": 536, "nloc": 523, "pub_hits": 57},

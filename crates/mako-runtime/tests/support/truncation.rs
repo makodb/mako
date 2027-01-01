@@ -179,8 +179,8 @@ fn wait_for_cut(log: &Log<Mode>, through: u64) {
     }
 }
 
-// Give every crash/recovery its own process budget. Include both the
-// direct driver and a Raft group of one at every single stop point.
+// Kill both drivers before image directory sync and after the journal switch.
+// Both exercise receipts and reclamation. Direct trimmed also rebuilds offline.
 macro_rules! crash_test {
     ($name:ident, $point:literal) => {
         #[test]
@@ -190,17 +190,5 @@ macro_rules! crash_test {
         }
     };
 }
-crash_test!(before_freeze, "checkpoint.before-freeze");
-crash_test!(frozen, "checkpoint.frozen");
-crash_test!(sealed, "checkpoint.sealed");
-crash_test!(validated, "checkpoint.validated");
-crash_test!(manifest, "checkpoint.manifest");
-crash_test!(synced, "checkpoint.synced");
-crash_test!(reference_file, "image.synced");
 crash_test!(reference_rename, "image.rename");
-crash_test!(reference_directory, "image.dirsync");
-crash_test!(reference, "checkpoint.reference");
 crash_test!(trimmed, "checkpoint.trimmed");
-crash_test!(authority, "snapshot.authority");
-crash_test!(receipts, "checkpoint.receipts");
-crash_test!(collected, "checkpoint.collected");

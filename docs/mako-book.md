@@ -352,8 +352,8 @@ controls separately from active HLC controls.
 <!-- component-inventory:start -->
 
 Counted 43 accounting units across 4,850 owned source files:
-**897,842 nonblank lines**
-and 969,524 physical lines including blanks. Excluded
+**897,830 nonblank lines**
+and 969,512 physical lines including blanks. Excluded
 627 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
@@ -368,7 +368,7 @@ and 969,524 physical lines including blanks. Excluded
 | `mako-rocksdb` | 19,821 | 3,741 | 16,051 | 0 | 29 | 0 | 3 / 0 | 198 |
 | `mako-rocksdb-cloud` | 1,944 | 988 | 649 | 0 | 307 | 0 | 0 / 2 | 14 |
 | `mako-rocksdb-store` | 3,931 | 2,698 | 1,233 | 0 | 0 | 0 | 1 / 1 | 82 |
-| `mako-runtime` | 52,139 | 28,573 | 22,974 | 0 | 592 | 0 | 9 / 2 | 413 |
+| `mako-runtime` | 52,127 | 28,573 | 22,962 | 0 | 592 | 0 | 9 / 2 | 413 |
 | `mako-sharding` | 31,862 | 16,122 | 2,587 | 13,047 | 106 | 0 | 0 / 1 | 1,025 |
 | `mako-spec-observer` | 253 | 0 | 253 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `mako-storage-api` | 1,667 | 583 | 1,084 | 0 | 0 | 0 | 1 / 5 | 62 |
@@ -401,7 +401,7 @@ and 969,524 physical lines including blanks. Excluded
 | `sto-rocksdb` | 12,663 | 8,138 | 3,804 | 721 | 0 | 0 | 2 / 3 | 310 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,048 | 0 | 8,048 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **897,842** | **373,944** | **348,640** | **51,645** | **123,497** | **116** | | |
+| **Total** | **897,830** | **373,944** | **348,628** | **51,645** | **123,497** | **116** | | |
 
 #### Declared local production dependencies
 
@@ -3324,6 +3324,13 @@ fails the check. Review the case and its helpers when updating a row.
   cases and cases affected by the hooks. The last two inventory columns explain
   repeats. The two gates stay independent because the same test can use
   different storage engines.
+
+The `rebuild::truncation` tests kill the direct driver and a single Raft voter
+at `reference_rename` (before directory sync) and `trimmed` (after the journal
+switch). Both check receipts and file reclamation. Direct `trimmed` also
+rebuilds offline from the old enrollment. The `checkpoint_crash_prefix` proof
+covers the replay decision across all cuts. The promotion test still kills
+a process at all 14 stops, and the power tests cover torn journal writes.
 
 For an individual reproduction, omit `--plan` from
 `scripts/run_native_rust_tests.py`. An explicit `--test` or `--case` runs in
