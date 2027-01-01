@@ -99,6 +99,9 @@ pub struct ReplicaStatus {
     pub contact_age_ms: Option<u64>,
     /// Locally observed recovered leadership; use check_authority for a quorum.
     pub serving: bool,
+    /// Last log entry observed alongside commit and apply in replication tests.
+    #[cfg(feature = "native-fixtures")]
+    pub last_log_index: u64,
     pub committed_index: u64,
     pub applied_index: u64,
     pub membership_index: u64,

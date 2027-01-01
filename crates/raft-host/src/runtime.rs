@@ -1063,6 +1063,8 @@ impl Group {
             leader: (self.core.current_leader_id_ != u16::MAX)
                 .then_some(self.core.current_leader_id_),
             is_leader: self.core.is_leader_ && self.failure.is_none() && !self.maintenance,
+            #[cfg(feature = "test-hooks")]
+            raft_last_index: Some(self.disk.state.last()),
             committed: self.position(self.core.commit_index_),
             applied: self.applied,
             checkpoint: self

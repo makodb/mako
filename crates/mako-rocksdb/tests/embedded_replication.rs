@@ -1,7 +1,7 @@
 //! Every child is an application linking the public DB API, not mako_node.
 use mako_rocksdb::{
-    HistoryOptions, HistoryStatus, HistoryWindow, MakoTimestamp, MembershipChange, Options,
-    ReplicaPeer, ReplicationOptions, DB,
+    ErrorKind, HistoryOptions, HistoryStatus, HistoryWindow, MakoTimestamp, MembershipChange,
+    Options, ReplicaPeer, ReplicaStatus, ReplicationOptions, DB,
 };
 use serde_json::{json, Value};
 use std::{
@@ -14,6 +14,36 @@ use std::{
 };
 
 const TIMEOUT: Duration = Duration::from_secs(60);
+
+fn status_reply(result: mako_rocksdb::Result<ReplicaStatus>) -> Value {
+    let s = match result {
+        Ok(status) => status,
+        Err(e) => return json!({"ok":false, "error":e.to_string()}),
+    };
+    #[cfg(feature = "native-fixtures")]
+    let last_log = Some(s.last_log_index);
+    #[cfg(not(feature = "native-fixtures"))]
+    let last_log = None::<u64>;
+    json!({"ok": true, "healthy": s.healthy, "serving": s.serving,
+        "leader": s.leader_id, "term": s.term, "last_log": last_log,
+        "commit": s.committed_index, "applied": s.applied_index,
+        "node": s.replica_id, "age_ms": s.contact_age_ms, "stalled": s.stalled,
+        "awaiting_snapshot": s.awaiting_snapshot, "checkpoint": s.checkpoint_index,
+        "membership": s.membership_index, "peer_errors": s.peer_errors,
+        "voters": s.voters, "learners": s.learners, "removed": s.removed})
+}
+
+fn read_error(stage: &str, error: mako_rocksdb::Error) -> Value {
+    json!({"ok":false, "stage":stage, "kind":format!("{:?}", error.kind()),
+        "error":error.to_string()})
+}
+
+fn point_reply(result: mako_rocksdb::Result<Option<Vec<u8>>>) -> Value {
+    match result {
+        Ok(value) => json!({"ok":true, "value":value}),
+        Err(e) => read_error("get", e),
+    }
+}
 
 #[test]
 fn linked_replica_child() {
@@ -57,22 +87,8 @@ fn linked_replica_child() {
             break;
         }
         let reply = match command {
-            "status" | "authority" => {
-                let result = if command == "status" {
-                    db.replica_status()
-                } else {
-                    db.check_authority(Duration::from_millis(500))
-                };
-                match result {
-                    Ok(s) => json!({"ok": true, "healthy": s.healthy, "serving": s.serving,
-                        "leader": s.leader_id, "term": s.term, "commit": s.committed_index,
-                        "node": s.replica_id, "age_ms": s.contact_age_ms, "stalled": s.stalled,
-                        "awaiting_snapshot": s.awaiting_snapshot,
-                        "applied": s.applied_index, "membership": s.membership_index,
-                        "voters": s.voters, "learners": s.learners, "removed": s.removed}),
-                    Err(e) => json!({"ok": false, "error": e.to_string()}),
-                }
-            }
+            "status" => status_reply(db.replica_status()),
+            "authority" => status_reply(db.check_authority(Duration::from_millis(500))),
             "history" => serde_json::to_value(db.history_status().unwrap()).unwrap(),
             "set_history" => {
                 let options = serde_json::from_value(request["value"].clone()).unwrap();
@@ -85,16 +101,16 @@ fn linked_replica_child() {
                 let window = serde_json::from_value(request["value"].clone()).unwrap();
                 json!({"ok": db.set_history_window(window).is_ok()})
             }
-            "capture" => serde_json::to_value(db.snapshot().timestamp().unwrap()).unwrap(),
+            "capture" => match db.snapshot().timestamp() {
+                Ok(at) => json!({"ok":true, "at":at}),
+                Err(e) => read_error("capture", e),
+            },
             "at" => {
                 let at = serde_json::from_value(request["at"].clone()).unwrap();
-                match db
-                    .snapshot_at(at)
-                    .and_then(|snapshot| snapshot.get(b"left"))
-                {
-                    Ok(value) => json!({"value":value}),
-                    Err(e) => json!({"error":format!("{:?}", e.kind())}),
-                }
+                point_reply(
+                    db.snapshot_at(at)
+                        .and_then(|snapshot| snapshot.get(b"left")),
+                )
             }
             "admission" => {
                 let term = db.check_authority(Duration::from_secs(2)).unwrap().term;
@@ -112,13 +128,13 @@ fn linked_replica_child() {
                 };
                 let admitted = view(term);
                 let written = admitted.put(b"admission", b"captured");
-                let read = admitted.snapshot().get(b"admission");
+                let read = point_reply(admitted.snapshot().get(b"admission"));
                 let refused = view(term + 1);
                 let wrong_write = refused.put(b"admission", b"wrong");
-                let wrong_read = refused.snapshot().get(b"admission");
-                json!({"ok": written.is_ok() && read.ok().flatten() == Some(b"captured".to_vec())
-                    && wrong_write.is_err() && wrong_read.is_err()
-                    && db.get(b"admission").ok().flatten() == Some(b"captured".to_vec())})
+                let wrong_read = point_reply(refused.snapshot().get(b"admission"));
+                json!({"ok": written.is_ok() && wrong_write.is_err(),
+                    "write":format!("{written:?}"), "wrong_write":format!("{wrong_write:?}"),
+                    "snapshot":read, "refused":wrong_read, "current":point_reply(db.get(b"admission"))})
             }
             "write" => {
                 let tx = db.transaction();
@@ -128,18 +144,18 @@ fn linked_replica_child() {
                 let id = tx.transaction_id();
                 let result = prepared.and_then(|()| tx.commit());
                 json!({"ok": result.is_ok(), "id": id,
+                    "status": status_reply(db.replica_status()),
                     "error": result.err().map(|e| format!("{:?}", e.kind()))})
             }
             "read" => {
-                let tx = db.transaction();
-                let result = tx
-                    .get(b"left")
-                    .and_then(|left| tx.get(b"right").map(|right| (left, right)))
-                    .and_then(|values| tx.commit().map(|()| values));
-                match result {
-                    Ok((left, right)) => json!({"ok":true,"left":left,"right":right}),
-                    Err(e) => json!({"ok":false,"error":e.to_string()}),
-                }
+                let read = || {
+                    let tx = db.transaction();
+                    let left = tx.get(b"left").map_err(|e| read_error("left", e))?;
+                    let right = tx.get(b"right").map_err(|e| read_error("right", e))?;
+                    tx.commit().map_err(|e| read_error("commit", e))?;
+                    Ok(json!({"ok":true,"left":left,"right":right}))
+                };
+                read().unwrap_or_else(|error| error)
             }
             "resolve" => match db.resolve(serde_json::from_value(request["id"].clone()).unwrap()) {
                 Ok(outcome) => json!({"ok":true,"outcome":format!("{outcome:?}")}),
@@ -218,7 +234,12 @@ impl Application {
             output,
             reader: Some(reader),
         };
-        assert_eq!(app.receive()["opened"], true, "logs: {}", root.display());
+        assert_eq!(
+            app.receive(TIMEOUT)["opened"],
+            true,
+            "logs: {}",
+            root.display()
+        );
         app
     }
     fn history(&mut self) -> HistoryStatus {
@@ -227,8 +248,8 @@ impl Application {
     fn set_history(&mut self, value: Value) -> Value {
         self.request(json!({"command":"set_history","value":value}))
     }
-    fn receive(&mut self) -> Value {
-        let line = self.output.recv_timeout(TIMEOUT).unwrap_or_else(|e| {
+    fn receive(&mut self, timeout: Duration) -> Value {
+        let line = self.output.recv_timeout(timeout).unwrap_or_else(|e| {
             panic!(
                 "application {}: {e}; exit {:?}; stderr {}",
                 self.child.id(),
@@ -239,9 +260,12 @@ impl Application {
         serde_json::from_str(&line).unwrap()
     }
     fn request(&mut self, request: Value) -> Value {
+        self.request_until(request, Instant::now() + TIMEOUT)
+    }
+    fn request_until(&mut self, request: Value, end: Instant) -> Value {
         writeln!(self.input, "{request}").unwrap();
         self.input.flush().unwrap();
-        self.receive()
+        self.receive(end.saturating_duration_since(Instant::now()))
     }
 }
 impl Drop for Application {
@@ -281,13 +305,17 @@ fn check_contact(i: usize, status: &Value) -> bool {
 }
 
 fn leader(apps: &mut [Option<Application>]) -> usize {
-    let end = Instant::now() + TIMEOUT;
+    leader_until(apps, Instant::now() + TIMEOUT)
+}
+
+fn leader_until(apps: &mut [Option<Application>], end: Instant) -> usize {
     loop {
+        assert!(Instant::now() < end, "leader election deadline");
         let mut all_healthy = true;
         let mut candidates = Vec::new();
         for (i, app) in apps.iter_mut().enumerate() {
             if let Some(app) = app {
-                let status = app.request(json!({"command":"status"}));
+                let status = app.request_until(json!({"command":"status"}), end);
                 all_healthy &= check_contact(i, &status);
                 if status["serving"] == true {
                     candidates.push(i);
@@ -299,7 +327,7 @@ fn leader(apps: &mut [Option<Application>]) -> usize {
         if all_healthy {
             for i in candidates {
                 let app = apps[i].as_mut().unwrap();
-                if app.request(json!({"command":"authority"}))["ok"] == true {
+                if app.request_until(json!({"command":"authority"}), end)["ok"] == true {
                     return i;
                 }
             }
@@ -308,6 +336,78 @@ fn leader(apps: &mut [Option<Application>]) -> usize {
         thread::sleep(Duration::from_millis(40));
     }
 }
+
+// Log the reply before querying peers so a stopped peer cannot hide it.
+fn read_reply(apps: &mut [Option<Application>], i: usize, request: Value, end: Instant) -> Value {
+    let reply = apps[i]
+        .as_mut()
+        .unwrap()
+        .request_until(request.clone(), end);
+    eprintln!("replica {} {request} reply={reply}", i + 1);
+    for (j, app) in apps.iter_mut().enumerate() {
+        let status = match app {
+            Some(app) => app.request_until(json!({"command":"status"}), end),
+            None => json!({"offline":true}),
+        };
+        eprintln!("replica {} status={status}", j + 1);
+    }
+    reply
+}
+
+fn read_after_election(apps: &mut [Option<Application>], write: &Value, expected: &[u8]) -> usize {
+    let end = Instant::now() + TIMEOUT;
+    eprintln!("before failover write={write}");
+    loop {
+        let i = leader_until(apps, end);
+        let reply = read_reply(apps, i, json!({"command":"read"}), end);
+        // A fresh transaction is safe after UnknownCommit because this one only reads.
+        if reply["ok"] == false
+            && matches!(
+                reply["kind"].as_str(),
+                Some("TryAgain" | "Busy" | "UnknownCommit")
+            )
+        {
+            assert!(Instant::now() < end, "read deadline: {reply}");
+            thread::sleep(Duration::from_millis(40));
+            continue;
+        }
+        assert_eq!(reply["ok"], true, "{reply}");
+        assert_eq!(reply["left"], json!(expected), "{reply}");
+        assert_eq!(reply["right"], reply["left"], "{reply}");
+        return i;
+    }
+}
+
+fn capture(apps: &mut [Option<Application>], i: usize) -> MakoTimestamp {
+    let reply = read_reply(
+        apps,
+        i,
+        json!({"command":"capture"}),
+        Instant::now() + TIMEOUT,
+    );
+    assert_eq!(reply["ok"], true, "{reply}");
+    serde_json::from_value(reply["at"].clone()).unwrap()
+}
+
+fn check_at(
+    apps: &mut [Option<Application>],
+    i: usize,
+    at: MakoTimestamp,
+    expected: Result<&[u8], ErrorKind>,
+) {
+    let reply = read_reply(
+        apps,
+        i,
+        json!({"command":"at","at":at}),
+        Instant::now() + TIMEOUT,
+    );
+    assert_eq!(reply["ok"], expected.is_ok(), "{reply}");
+    match expected {
+        Ok(value) => assert_eq!(reply["value"], json!(value), "{reply}"),
+        Err(kind) => assert_eq!(reply["kind"], format!("{kind:?}"), "{reply}"),
+    }
+}
+
 fn member(app: &mut Application, action: &str, id: u16) {
     let end = Instant::now() + TIMEOUT;
     loop {
@@ -362,31 +462,31 @@ fn embedded_applications_survive_election_quorum_loss_and_membership_changes() {
         *slot = Some(Application::start(&root, i + 1, &ports));
     }
     let first = leader(&mut apps);
-    assert_eq!(
-        apps[first]
-            .as_mut()
-            .unwrap()
-            .request(json!({"command":"admission"}))["ok"],
-        true
+    let admission = read_reply(
+        &mut apps,
+        first,
+        json!({"command":"admission"}),
+        Instant::now() + TIMEOUT,
     );
+    assert_eq!(admission["ok"], true, "{admission}");
+    for read in ["snapshot", "current"] {
+        assert_eq!(admission[read]["ok"], true, "{admission}");
+        assert_eq!(admission[read]["value"], json!(b"captured"), "{admission}");
+    }
+    assert_eq!(admission["refused"]["ok"], false, "{admission}");
     let write = apps[first]
         .as_mut()
         .unwrap()
         .request(json!({"command":"write","value":"acknowledged"}));
     assert_eq!(write["ok"], true, "{write}");
     drop(apps[first].take());
-    let next = leader(&mut apps);
+    let next = read_after_election(&mut apps, &write, b"acknowledged");
     assert_ne!(first, next);
-    let recovered = apps[next]
-        .as_mut()
-        .unwrap()
-        .request(json!({"command":"read"}));
-    assert_eq!(recovered["left"], json!(b"acknowledged".to_vec()));
-    assert_eq!(recovered["right"], recovered["left"]);
     let resolved = apps[next]
         .as_mut()
         .unwrap()
         .request(json!({"command":"resolve","id":write["id"]}));
+    assert_eq!(resolved["ok"], true, "{resolved}");
     assert_eq!(resolved["outcome"], "Commit", "{resolved}");
     let other = (0..3).find(|&i| i != first && i != next).unwrap();
     drop(apps[other].take());
@@ -448,13 +548,7 @@ fn embedded_applications_survive_election_quorum_loss_and_membership_changes() {
     assert_eq!(final_write["ok"], true, "{final_write}");
     drop(apps[current].take());
     drop(apps[removed].take());
-    let replacement = leader(&mut apps);
-    let read = apps[replacement]
-        .as_mut()
-        .unwrap()
-        .request(json!({"command":"read"}));
-    assert_eq!(read["left"], json!(b"replacement".to_vec()));
-    assert_eq!(read["right"], read["left"]);
+    read_after_election(&mut apps, &final_write, b"replacement");
     drop(apps);
     std::fs::remove_dir_all(&root).unwrap();
 }
@@ -619,16 +713,14 @@ fn replicated_history_survives_election_and_restart() {
         primary.request(json!({"command":"write","value":"old"}))["ok"],
         true
     );
-    let at: MakoTimestamp =
-        serde_json::from_value(primary.request(json!({"command":"capture"}))).unwrap();
+    let at = capture(&mut apps, first);
+    let primary = apps[first].as_mut().unwrap();
     assert_eq!(
         primary.request(json!({"command":"write","value":"new"}))["ok"],
         true
     );
-    assert_eq!(
-        primary.request(json!({"command":"at","at":at}))["value"],
-        json!(b"old".to_vec())
-    );
+    check_at(&mut apps, first, at, Ok(b"old"));
+    let primary = apps[first].as_mut().unwrap();
     assert_eq!(
         primary.request(json!({"command":"window","value":0}))["ok"],
         true
@@ -636,19 +728,10 @@ fn replicated_history_survives_election_and_restart() {
 
     let cut = catch_up(&mut apps, at);
     expired_requests(&ports, first, at, cut);
-    for app in apps.iter_mut().flatten() {
-        assert_eq!(
-            app.request(json!({"command":"at","at":at}))["error"],
-            "SnapshotTooOld"
-        );
+    for i in 0..apps.len() {
+        check_at(&mut apps, i, at, Err(ErrorKind::SnapshotTooOld));
     }
-    assert_eq!(
-        apps[first]
-            .as_mut()
-            .unwrap()
-            .request(json!({"command":"at","at":cut}))["value"],
-        json!(b"new".to_vec())
-    );
+    check_at(&mut apps, first, cut, Ok(b"new"));
     drop(apps[first].take());
     let next = leader(&mut apps);
     let primary = apps[next].as_mut().unwrap();
@@ -659,11 +742,7 @@ fn replicated_history_survives_election_and_restart() {
     let advanced = catch_up(&mut apps, cut);
     apps[first] = Some(Application::start(&root, first + 1, &ports));
     assert!(catch_up(&mut apps, cut) >= advanced);
-    let reopened = apps[first].as_mut().unwrap();
-    assert_eq!(
-        reopened.request(json!({"command":"at","at":cut}))["error"],
-        "SnapshotTooOld"
-    );
+    check_at(&mut apps, first, cut, Err(ErrorKind::SnapshotTooOld));
     drop(apps);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -694,8 +773,7 @@ fn live_history_follows_leadership_and_preserves_unspecified_local_defaults() {
         primary.request(json!({"command":"write","value":"old"}))["ok"],
         true
     );
-    let at: MakoTimestamp =
-        serde_json::from_value(primary.request(json!({"command":"capture"}))).unwrap();
+    let at = capture(&mut apps, first);
     drop(apps[first].take());
     let second = leader(&mut apps);
     let primary = apps[second].as_mut().unwrap();
@@ -743,18 +821,15 @@ fn live_history_follows_leadership_and_preserves_unspecified_local_defaults() {
     assert_eq!(status.window, HistoryWindow::KeepAll);
     assert_eq!(status.max_snapshot_age_seconds, u64::MAX);
     assert_eq!(status.cutoff, MakoTimestamp::ZERO);
-    assert_eq!(
-        primary.request(json!({"command":"at","at":at}))["value"],
-        json!(b"old".to_vec())
-    );
+    check_at(&mut apps, third, at, Ok(b"old"));
+    let primary = apps[third].as_mut().unwrap();
     assert_eq!(primary.set_history(json!({"window":0}))["window"], 0);
     let cut = catch_up(&mut apps, at);
-    for app in apps.iter_mut().flatten() {
-        assert_eq!(app.history().max_snapshot_age_seconds, u64::MAX);
-        assert_eq!(
-            app.request(json!({"command":"at","at":at}))["error"],
-            "SnapshotTooOld"
-        );
+    for i in 0..apps.len() {
+        if let Some(app) = &mut apps[i] {
+            assert_eq!(app.history().max_snapshot_age_seconds, u64::MAX);
+            check_at(&mut apps, i, at, Err(ErrorKind::SnapshotTooOld));
+        }
     }
     let primary = apps[third].as_mut().unwrap();
     assert_eq!(
@@ -762,10 +837,7 @@ fn live_history_follows_leadership_and_preserves_unspecified_local_defaults() {
         "keep_all"
     );
     assert_eq!(primary.history().cutoff, cut);
-    assert_eq!(
-        primary.request(json!({"command":"at","at":at}))["error"],
-        "SnapshotTooOld"
-    );
+    check_at(&mut apps, third, at, Err(ErrorKind::SnapshotTooOld));
     drop(apps);
     std::fs::remove_dir_all(root).unwrap();
 }

@@ -631,6 +631,8 @@ impl Backend for Native {
                 && status.leader.is_some()
                 && status.applied.index > 0
                 && status.applied.term == status.term,
+            #[cfg(feature = "native-fixtures")]
+            last_log_index: status.raft_last_index.unwrap_or(status.committed.index),
             committed_index: status.committed.index,
             applied_index: status.applied.index,
             membership_index: status.membership.index,

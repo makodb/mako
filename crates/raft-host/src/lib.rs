@@ -332,6 +332,10 @@ pub struct Status {
     pub term: u64,
     pub leader: Option<u16>,
     pub is_leader: bool,
+    /// Raft log tail, including an uncommitted suffix. Direct writers
+    /// commit on append and leave this unset.
+    #[cfg(feature = "test-hooks")]
+    pub raft_last_index: Option<u64>,
     pub committed: Position,
     pub applied: Position,
     /// Most recent durable application snapshot on this host.
