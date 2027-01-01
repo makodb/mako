@@ -232,6 +232,8 @@ mako_rocksdb::runtime::read_tests::a_changed_value_or_absence_rejects_the_entire
 mako_rocksdb::runtime::read_tests::a_delayed_leader_confirmation_can_retry_the_whole_read	debug,release,regular	debug,release,regular	large	leader change during active operations	-
 mako_rocksdb::runtime::read_tests::a_leader_outage_longer_than_the_read_deadline_does_not_cost_a_stream	debug,release,regular	debug,release,regular	tmpfs	quorum, retry or RPC deadline	-
 mako_rocksdb::runtime::read_tests::a_read_deadline_covers_waiting_for_stream_recovery	debug,release,regular	debug,release,regular	tmpfs	quorum, retry or RPC deadline	-
+mako_rocksdb::runtime::read_tests::a_slow_sync_holds_the_window_until_its_result_is_delivered	debug,release,regular	debug,release,regular	disk-sync	parallel clients or workers	-
+mako_rocksdb::runtime::read_tests::cold_read_cleanup_and_result_resolution_wake_waiters	debug,release,regular	debug,release,regular	tmpfs	parallel clients or workers	-
 mako_rocksdb::runtime::read_tests::embedded_reads_are_quiet_on_all_three_replicas	debug,release,regular	debug,regular	disk-sync	-	-
 mako_rocksdb::runtime::read_tests::embedded_reads_are_quiet_on_both_shards	debug,release,regular	debug,regular	disk-sync	-	-
 mako_rocksdb::runtime::read_tests::embedded_reads_are_quiet_on_one_server	debug,release,regular	debug,regular	disk-sync	-	-

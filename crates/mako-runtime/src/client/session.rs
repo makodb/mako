@@ -1,7 +1,7 @@
 //! Client-side contiguous acknowledgements. A worker can be reused as soon
 //! as cleanup finishes, but its number is never reused, even on a body error.
 use super::*;
-use parking_lot::Mutex;
+use parking_lot::{Condvar, FairMutex, Mutex, MutexGuard};
 use std::{collections::BTreeSet, sync::Weak};
 use sto_core::protocol::sessions::{self, Kind, Reservation, SessionKey, Sessions, Token};
 
@@ -15,6 +15,8 @@ struct Numbers {
     delivered: BTreeSet<u64>,
     // Plain reads which started without a live numbered session.
     unbound: u32,
+    #[cfg(feature = "adoption-test-hooks")]
+    waiting: Option<std::sync::mpsc::Sender<()>>,
 }
 
 impl Numbers {
@@ -26,37 +28,47 @@ impl Numbers {
     }
 }
 
+#[derive(Default)]
+struct Shared {
+    // Only new attempts queue here, in arrival order. Just the head waits
+    // for room, so one notification suffices even when a whole prefix clears.
+    turn: FairMutex<()>,
+    numbers: Mutex<Numbers>,
+    room: Condvar,
+}
+
 /// Share between coordinator workers of one logical database connection.
 #[derive(Default, Clone)]
-pub struct ClientSession(Arc<Mutex<Numbers>>);
+pub struct ClientSession(Arc<Shared>);
 
 impl ClientSession {
     /// A definitive SessionExpired reply lets the next fresh operation
     /// reconnect. A late reply from an earlier session cannot reset its
     /// successor, and saved attempts always keep their original identities.
     pub fn expired(&self, id: journal::TransactionId) {
-        let mut state = self.0.lock();
+        let mut state = self.0.numbers.lock();
         if state.session == id.session() {
             state.reset();
+            self.0.room.notify_one();
         }
     }
 
     /// False for a number of the current session which no transaction took
     /// yet. An ID from an earlier session can only come from a transaction.
     pub fn issued(&self, id: journal::TransactionId) -> bool {
-        let state = self.0.lock();
+        let state = self.0.numbers.lock();
         state.session != id.session() || id.attempt <= state.last
     }
 
     pub fn is_open(&self) -> bool {
-        self.0.lock().session.id != 0
+        self.0.numbers.lock().session.id != 0
     }
 
     /// Give up the session and its saved results, so that its place is free at
     /// once. Refused while a transaction runs or its result is not known here:
     /// the results then stay until the session expires.
     pub fn close(&self) -> Result<()> {
-        let mut state = self.0.lock();
+        let mut state = self.0.numbers.lock();
         if state.unbound > 0 {
             return Err(sessions::busy());
         }
@@ -75,23 +87,50 @@ impl ClientSession {
             }
         }
         *state = Numbers::default();
+        self.0.room.notify_one();
         Ok(())
     }
 
     /// Only the receiver of a terminal reply is entitled to seal the number.
     /// Lost replies remain holes, including when higher numbers finish first.
     pub fn acknowledge(&self, id: journal::TransactionId) {
-        let mut state = self.0.lock();
+        let mut state = self.0.numbers.lock();
         if state.session != id.session() || id.attempt > state.last || id.attempt <= state.ack {
             return;
         }
         state.delivered.insert(id.attempt);
+        let previous = state.ack;
         while let Some(next) = state.ack.checked_add(1) {
             if !state.delivered.remove(&next) {
                 break;
             }
             state.ack = next;
         }
+        if state.ack != previous {
+            self.0.room.notify_one();
+        }
+    }
+
+    /// Let a fixture release the operation holding the prefix only once a
+    /// later request actually encounters the limit.
+    #[cfg(feature = "adoption-test-hooks")]
+    pub fn on_next_wait(&self) -> std::sync::mpsc::Receiver<()> {
+        let (send, receive) = std::sync::mpsc::channel();
+        self.0.numbers.lock().waiting = Some(send);
+        receive
+    }
+
+    fn wait_for_room(&self, state: &mut MutexGuard<'_, Numbers>, until: Instant) -> Result<()> {
+        #[cfg(feature = "adoption-test-hooks")]
+        if let Some(waiting) = state.waiting.take() {
+            let _ = waiting.send(());
+        }
+        // Atomically release the numbers lock. A reply, including resolution
+        // of an unknown result, can advance the prefix without taking a turn.
+        if self.0.room.wait_until(state, until).timed_out() {
+            return Err(sessions::busy());
+        }
+        Ok(())
     }
 
     fn take(
@@ -99,27 +138,40 @@ impl ClientSession {
         sessions: &dyn Sessions,
         store: &Arc<Store>,
         term: u64,
-        stream: Stream,
-        handoff: bool,
+        client: &Client,
         read: Option<Instant>,
+        until: Instant,
     ) -> Result<Option<Reservation>> {
         // A new transaction has not started, so an expired session is no
         // reason to fail it. Only its successor has to be opened. More than one
         // turn needs an idle limit about as short as a log write.
         const OPENS: usize = 4;
-        let mut state = match read {
-            Some(end) => self
-                .0
-                .try_lock_until(end)
-                .ok_or_else(|| Error::new(ErrorCode::Transport, "read session deadline elapsed"))?,
-            None => self.0.lock(),
-        };
-        for _ in 0..OPENS {
+        let stream = client.stream;
+        let handoff = matches!(client.allocation, Allocation::Handoff(_));
+        let _turn = self
+            .0
+            .turn
+            .try_lock_until(until)
+            .ok_or_else(sessions::busy)?;
+        let mut state =
+            match read {
+                Some(end) => self.0.numbers.try_lock_until(end).ok_or_else(|| {
+                    Error::new(ErrorCode::Transport, "read session deadline elapsed")
+                })?,
+                None => self
+                    .0
+                    .numbers
+                    .try_lock_until(until)
+                    .ok_or_else(sessions::busy)?,
+            };
+        let mut expired = 0;
+        while expired < OPENS {
             if state.unbound > 0
                 && (state.last - state.ack).saturating_add(u64::from(state.unbound))
                     >= u64::from(sessions.limits()?.window)
             {
-                return Err(sessions::busy());
+                self.wait_for_room(&mut state, until)?;
+                continue;
             }
             if state.session.id == 0 {
                 if read.is_none() {
@@ -153,10 +205,17 @@ impl ClientSession {
                     .map(Some)
             };
             let pin = match reservation {
+                // Only an outstanding number of our own can free window
+                // space or retained bytes. Never wait for a database Open.
+                Err(e) if e.code == ErrorCode::SessionBusy && state.ack < state.last => {
+                    self.wait_for_room(&mut state, until)?;
+                    continue;
+                }
                 Err(e) if e.code == ErrorCode::SessionExpired => {
                     // Saved attempts keep their original identities, and only
                     // asking about one of those reports the expiry.
                     state.reset();
+                    expired += 1;
                     continue;
                 }
                 Ok(None) => {
@@ -212,7 +271,8 @@ impl Ticket {
     /// `known` once nothing of this number can still reach the log.
     pub(super) fn finish(self, known: bool, started: bool) {
         let Some(pin) = self.pin else {
-            self.sender.0.lock().unbound -= 1;
+            self.sender.0.numbers.lock().unbound -= 1;
+            self.sender.0.room.notify_one();
             return;
         };
         let id = pin.id;
@@ -263,7 +323,8 @@ impl Client {
         &mut self,
         store: &Arc<Store>,
         protection: &Protection,
-        read: Option<Instant>,
+        read_deadline: Option<Instant>,
+        plain: bool,
     ) -> Result<Option<Ticket>> {
         if matches!(self.allocation, Allocation::Gateway) {
             // The request dispatcher pins the number through receipt delivery.
@@ -273,13 +334,23 @@ impl Client {
             (store.log.sessions(), &self.allocation)
         {
             let handoff = matches!(self.allocation, Allocation::Handoff(_));
+            // One deadline covers both queueing and every wakeup. A read
+            // attempt gets half the client timeout (begin_inner). Keep half
+            // of that attempt for the body, validation and cleanup.
+            let now = Instant::now();
+            let budget = read_deadline.map_or(self.timeout, |end| {
+                end.saturating_duration_since(now).min(self.timeout / 2) / 2
+            });
+            let until = now
+                .checked_add(budget)
+                .ok_or_else(|| Error::new(ErrorCode::Invalid, "session deadline overflow"))?;
             let pin = session.take(
                 log,
                 store,
                 protection.authority().unwrap_or(0),
-                self.stream,
-                handoff,
-                read,
+                self,
+                read_deadline.filter(|_| plain),
+                until,
             )?;
             if let Some(pin) = &pin {
                 self.incarnation = pin.id.incarnation;
@@ -294,7 +365,7 @@ impl Client {
                 pin,
                 sender: session.clone(),
                 handoff,
-                plain: read.is_some(),
+                plain,
             }));
         }
         self.attempt = self

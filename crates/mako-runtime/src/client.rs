@@ -253,7 +253,7 @@ impl Client {
             replicas
         };
         endpoints.insert(store.owner, endpoint);
-        let ticket = self.take_number(&store, &protection, read_deadline.filter(|_| plain))?;
+        let ticket = self.take_number(&store, &protection, read_deadline, plain)?;
         self.last_read = read_deadline.is_some();
         let mut remotes = Remotes::new(
             transport,

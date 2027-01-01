@@ -352,8 +352,8 @@ controls separately from active HLC controls.
 <!-- component-inventory:start -->
 
 Counted 43 accounting units across 4,850 owned source files:
-**898,174 nonblank lines**
-and 969,870 physical lines including blanks. Excluded
+**898,368 nonblank lines**
+and 970,070 physical lines including blanks. Excluded
 627 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
@@ -365,10 +365,10 @@ and 969,870 physical lines including blanks. Excluded
 | `mako-mongodb-collation` | 326 | 311 | 0 | 0 | 15 | 0 | 0 / 1 | 12 |
 | `mako-mongodb-compression` | 321 | 309 | 0 | 0 | 12 | 0 | 0 / 1 | 8 |
 | `mako-mongodb-decimal` | 262 | 206 | 0 | 0 | 56 | 0 | 0 / 1 | 9 |
-| `mako-rocksdb` | 20,061 | 3,741 | 16,291 | 0 | 29 | 0 | 3 / 0 | 198 |
+| `mako-rocksdb` | 20,182 | 3,748 | 16,405 | 0 | 29 | 0 | 3 / 0 | 198 |
 | `mako-rocksdb-cloud` | 1,944 | 988 | 649 | 0 | 307 | 0 | 0 / 2 | 14 |
 | `mako-rocksdb-store` | 3,931 | 2,698 | 1,233 | 0 | 0 | 0 | 1 / 1 | 82 |
-| `mako-runtime` | 52,136 | 28,582 | 22,962 | 0 | 592 | 0 | 9 / 2 | 413 |
+| `mako-runtime` | 52,204 | 28,650 | 22,962 | 0 | 592 | 0 | 9 / 2 | 414 |
 | `mako-sharding` | 31,862 | 16,122 | 2,587 | 13,047 | 106 | 0 | 0 / 1 | 1,025 |
 | `mako-spec-observer` | 253 | 0 | 253 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `mako-storage-api` | 1,667 | 583 | 1,084 | 0 | 0 | 0 | 1 / 5 | 62 |
@@ -388,7 +388,7 @@ and 969,870 physical lines including blanks. Excluded
 | `raft-host` | 20,691 | 14,245 | 5,482 | 964 | 0 | 0 | 3 / 2 | 300 |
 | `raft-replay` | 1,307 | 1,167 | 140 | 0 | 0 | 0 | 1 / 0 | 17 |
 | `raft-store` | 6,845 | 5,103 | 1,742 | 0 | 0 | 0 | 1 / 1 | 235 |
-| `repository-tooling` | 25,527 | 0 | 2,676 | 0 | 22,851 | 0 | 0 / 0 | 0 |
+| `repository-tooling` | 25,532 | 0 | 2,676 | 0 | 22,856 | 0 | 0 / 0 | 0 |
 | `shard-host-core` | 894 | 894 | 0 | 0 | 0 | 0 | 0 / 1 | 66 |
 | `srpc` | 37,742 | 20,040 | 16,358 | 0 | 1,228 | 116 | 0 / 4 | 1,209 |
 | `srpc-bench` | 304 | 0 | 0 | 0 | 304 | 0 | 1 / 0 | 0 |
@@ -401,7 +401,7 @@ and 969,870 physical lines including blanks. Excluded
 | `sto-rocksdb` | 12,663 | 8,138 | 3,804 | 721 | 0 | 0 | 2 / 3 | 310 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,048 | 0 | 8,048 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **898,174** | **373,997** | **348,919** | **51,645** | **123,497** | **116** | | |
+| **Total** | **898,368** | **374,072** | **349,033** | **51,645** | **123,502** | **116** | | |
 
 #### Declared local production dependencies
 
@@ -507,7 +507,7 @@ This table uses the Source category, so inline tests and proofs remain included.
 | [`src/deptran/raft/core/src/heartbeat.rs`](../src/deptran/raft/core/src/heartbeat.rs) | 1,979 |
 | [`crates/mako-history/src/application.rs`](../crates/mako-history/src/application.rs) | 1,915 |
 | [`crates/mako-mongodb/src/storage/index_build.rs`](../crates/mako-mongodb/src/storage/index_build.rs) | 1,851 |
-| [`crates/mako-rocksdb/src/runtime.rs`](../crates/mako-rocksdb/src/runtime.rs) | 1,600 |
+| [`crates/mako-rocksdb/src/runtime.rs`](../crates/mako-rocksdb/src/runtime.rs) | 1,607 |
 
 <!-- component-inventory:end -->
 
@@ -1199,7 +1199,19 @@ prefix. For example, if number 2 fills the budget before 1 arrives, 1 can
 still run so the client can acknowledge both. Only one new request at a
 time can use this exception in a session. Its result, the result that fills
 the budget and work already running can take the session over the limit.
-`SessionBusy` means the session or database cannot admit more work yet.
+
+When earlier work on the same embedded handle fills the window or result
+budget, new attempts wait in arrival order. Finishing the oldest work or
+resolving a missing reply can free several numbers at once. Transactions
+wait up to 10 seconds. Current point reads and `multi_get` wait up to
+2.5 seconds or half the time left before the read deadline, whichever is
+shorter. This leaves time for validation and cleanup.
+
+If the wait times out, the caller gets `SessionBusy` without a new number.
+This can happen if a caller keeps a transaction open while starting more
+work on the same handle. The database session count limit and pipelined
+gateway requests can still return `SessionBusy` immediately.
+
 Lowering a limit preserves admitted work. Idle expiry frees sessions with
 no running transaction or outstanding decision or completion. The leader
 records expiry through the log. The settings and the highest issued ID

@@ -997,6 +997,11 @@ impl NativeSession {
         // The completed transaction is in the ordered journal. Share one
         // barrier with overlapping callers before freeing its session lane.
         let result = self.call(command).and_then(|_| {
+            #[cfg(all(test, feature = "native-fixtures"))]
+            if let Some(pause) = BEFORE_SYNC.take() {
+                assert!(sync);
+                pause();
+            }
             if sync {
                 self.shared.node.store.log.sync_wal().map_err(|error| {
                     Error::new(ErrorKind::UnknownCommit, error.to_string())
@@ -1334,6 +1339,8 @@ thread_local! {
     // Carry the caller's fault on its command so a concurrent test cannot
     // accidentally consume another transaction's lost reply.
     static DROP_COMMIT_REPLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    #[cfg(feature = "native-fixtures")]
+    static BEFORE_SYNC: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
 }
 
 #[cfg(test)]

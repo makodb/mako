@@ -440,6 +440,123 @@ fn plain_reads_share_the_window_without_consuming_a_saved_result() {
 
 #[cfg(feature = "native-fixtures")]
 #[test]
+fn a_slow_sync_holds_the_window_until_its_result_is_delivered() {
+    let root = std::env::temp_dir().join(format!("read-sync-{}", std::process::id()));
+    let servers = cluster(&root, 1, 0);
+    let server = leader(&servers);
+    let db = &server.db;
+    let window = db.session_limits().unwrap().window;
+    assert_eq!(window, 128);
+    thread::scope(|scope| {
+        let (syncing, paused) = mpsc::channel();
+        let (release, resume) = mpsc::channel();
+        let first = scope.spawn(move || {
+            let mut write = WriteOptions::default();
+            write.set_sync(true);
+            let tx = db.transaction_opt(&write, &Default::default());
+            tx.put(b"slow", b"applied").unwrap();
+            let id = tx.transaction_id().unwrap();
+            BEFORE_SYNC.set(Some(Box::new(move || {
+                syncing.send(id).unwrap();
+                resume.recv_timeout(TIMEOUT).unwrap();
+            })));
+            tx.commit().unwrap();
+        });
+        let id = paused.recv_timeout(TIMEOUT).unwrap();
+        assert_eq!(id.attempt, 1);
+        // The write is already visible. Ordinary writes and reads both
+        // consume numbers, but none can acknowledge the forced commit.
+        for n in 2..=window {
+            if n % 2 == 0 {
+                db.put(b"ordinary", n.to_be_bytes()).unwrap();
+            } else {
+                assert_eq!(db.get(b"slow").unwrap().unwrap(), b"applied");
+            }
+        }
+        let waiting = server.native.0.session.on_next_wait();
+        let read = scope.spawn(|| db.get(b"ordinary").unwrap());
+        waiting.recv_timeout(TIMEOUT).unwrap();
+        let write = scope.spawn(|| {
+            let tx = db.transaction();
+            tx.put(b"next", b"value").unwrap();
+            let next = tx.transaction_id().unwrap();
+            tx.commit().unwrap();
+            next
+        });
+        assert!(!read.is_finished());
+        release.send(()).unwrap();
+        first.join().unwrap();
+        assert_eq!(read.join().unwrap().unwrap(), window.to_be_bytes());
+        let next = write.join().unwrap();
+        assert_eq!(next.session(), id.session());
+        assert_eq!(next.attempt, u64::from(window) + 2);
+        assert_eq!(db.resolve(id).unwrap_err().kind(), ErrorKind::OldNumber);
+    });
+    assert!(db.pending_transactions().is_empty());
+    drop(servers);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(feature = "native-fixtures")]
+#[test]
+fn cold_read_cleanup_and_result_resolution_wake_waiters() {
+    let root = std::env::temp_dir().join(format!("read-room-{}", std::process::id()));
+    let servers = cluster(&root, 1, 0);
+    let server = leader(&servers);
+    let db = &server.db;
+    let session = &server.native.0.session;
+    db.set_session_limits(SessionLimits {
+        window: 1,
+        ..Default::default()
+    })
+    .unwrap();
+    let cold = server.native.begin_read(Instant::now() + TIMEOUT).unwrap();
+    assert!(!session.is_open());
+    thread::scope(|scope| {
+        let waiting = session.on_next_wait();
+        let write = scope.spawn(|| db.put(b"first", b"value"));
+        waiting.recv_timeout(TIMEOUT).unwrap();
+        assert_eq!(session.close().unwrap_err().code, w::ErrorCode::SessionBusy);
+        // A later caller with a shorter deadline can leave the queue. This
+        // thread itself owns the read preventing progress.
+        let start = Instant::now();
+        let deadline = start + Duration::from_secs(1);
+        let error = server.native.begin_read(deadline).err().unwrap();
+        assert_eq!(error.kind(), ErrorKind::SessionBusy);
+        assert_eq!(error.transaction_id(), None);
+        assert!(start.elapsed() >= Duration::from_millis(500));
+        assert!(!write.is_finished());
+        cold.rollback().unwrap();
+        write.join().unwrap().unwrap();
+    });
+
+    // Plenty of numbers, but the one missing reply fills the byte budget.
+    db.set_session_limits(SessionLimits {
+        result_bytes: 1,
+        ..Default::default()
+    })
+    .unwrap();
+    let tx = db.transaction();
+    tx.put(b"lost", b"committed").unwrap();
+    let id = tx.transaction_id().unwrap();
+    DROP_COMMIT_REPLY.set(true);
+    assert_eq!(tx.commit().unwrap_err().kind(), ErrorKind::UnknownCommit);
+    thread::scope(|scope| {
+        let waiting = session.on_next_wait();
+        let write = scope.spawn(|| db.put(b"next", b"value"));
+        waiting.recv_timeout(TIMEOUT).unwrap();
+        assert_eq!(db.pending_transactions(), [id]);
+        assert_eq!(db.resolve(id).unwrap(), Outcome::Commit);
+        write.join().unwrap().unwrap();
+    });
+    assert_eq!(db.get(b"lost").unwrap().unwrap(), b"committed");
+    assert!(db.pending_transactions().is_empty());
+    drop(servers);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(feature = "native-fixtures")]
+#[test]
 fn read_restarts_if_the_term_changes_before_certification() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let root = std::env::temp_dir().join(format!("read-term-{}", std::process::id()));
