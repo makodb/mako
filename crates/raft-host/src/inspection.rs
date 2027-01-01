@@ -738,9 +738,21 @@ impl Verified {
     ) -> Result<Position, HostError> {
         let state = view.state;
         let mut applied = self.check_position(view, machine)?;
+        // Use the live selector even on handoff. The direct writer may have
+        // published a newer checkpoint since the original inspection.
+        let plan = crate::retention::checkpoint_replay(
+            (state.snap_index, state.snap_term),
+            state.image.is_some(),
+            self.image.as_ref().map(|image| {
+                let p = image.reference.position;
+                (p.index, p.term)
+            }),
+            applied.index,
+            state.hard.commit,
+        ).ok_or_else(|| HostError::Corruption("journal checkpoint authority mismatch".into()))?;
         if let Some(image) = &self.image {
             let expected = image.reference.position;
-            if applied.index <= expected.index {
+            if plan.restore {
                 // Unbound hosts, offline recovery and a direct-to-Raft
                 // handoff may not have gone through a paired preflight.
                 if applied != expected || self.materialized_tip != Some(expected)
@@ -748,8 +760,6 @@ impl Verified {
                 {
                     image.verify_recovery()?;
                 }
-                // A direct writer may have advanced the checkpoint before
-                // handoff. Use the current authenticated journal boundary.
                 let fingerprint = history.seal(expected.index).map_err(HostError::Corruption)?.fingerprint;
                 machine.recovery_origin(&image.directory, expected, self.origin, fingerprint)?;
                 machine.restore_checkpoint(&image.directory, expected)?;
@@ -763,7 +773,7 @@ impl Verified {
         if term_at(view, applied.index)? != Some(applied.term) {
             return Err(HostError::Corruption("application prefix differs from journal authority".into()));
         }
-        for row in view.entries(applied.index, state.hard.commit)? {
+        for row in view.entries(plan.after, plan.through)? {
             let row = row?;
             let position = Position { index: row.index, term: row.term };
             let entry = crate::OrderedEntry::decode(row.command()).map_err(HostError::Corruption)?;

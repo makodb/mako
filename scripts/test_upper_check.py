@@ -53,10 +53,10 @@ class UpperScheduler(unittest.TestCase):
         for name, minimum in {
             'production-sharding': 1654, 'storage-host-core': 40,
             'distributed-sto-decisions': 167, 'historical-scalar-coordinator': 10,
-            'raft-log-retention': 19, 'historical-version-policy': 55, 'resumable-bootstrap': 23,
+            'raft-log-retention': 23, 'historical-version-policy': 55, 'resumable-bootstrap': 23,
         }.items():
             self.assertGreaterEqual(positives[name], minimum)
-        self.assertGreaterEqual(sum(reject for _, reject, _ in calls), 268)
+        self.assertGreaterEqual(sum(reject for _, reject, _ in calls), 289)
         self.assertEqual(before, upper.source_inputs())
 
     def test_loads_overlap_only_in_the_first_wave(self):

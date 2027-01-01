@@ -129,6 +129,58 @@ pub fn covered_reply(sent_end: u64, cut: u64, same_prefix: bool) -> (allowed: bo
     same_prefix && sent_end <= cut
 }
 
+// [fix, F36] (whole item) Share the checkpoint recovery decision across drivers.
+/// Replay (after, through] from the selected image or the working state.
+/// At equality the application still has to compare the two states.
+#[derive(Clone, Copy)]
+pub struct ReplayPlan {
+    pub restore: bool,
+    pub after: u64,
+    pub through: u64,
+}
+
+pub open spec fn reopen(
+    cut: (u64, u64), named: bool, image: Option<(u64, u64)>, applied: u64, commit: u64,
+) -> Option<ReplayPlan> {
+    if cut.0 <= commit && applied <= commit
+        && (if named { image == Some(cut) } else { image is None && cut == (0, 0) }) {
+        Some(ReplayPlan {
+            restore: named && applied <= cut.0,
+            after: if applied > cut.0 { applied } else { cut.0 },
+            through: commit,
+        })
+    } else { None }
+}
+
+// [fix, F36] (whole item) Check the chosen image and replay bounds together.
+/// The journal supplies the selected (index, term) and whether it names
+/// a reference. The host supplies only the image read under that lease.
+/// Ignore newer directories and synced but unselected references.
+pub fn checkpoint_replay(
+    cut: (u64, u64), named: bool, image: Option<(u64, u64)>, applied: u64, commit: u64,
+) -> (plan: Option<ReplayPlan>)
+    ensures plan == reopen(cut, named, image, applied, commit),
+{
+    if applied > commit || cut.0 > commit {
+        return None;
+    }
+    let restore = match image {
+        Some((index, term)) => {
+            if !named || index != cut.0 || term != cut.1 {
+                return None;
+            }
+            applied <= index
+        },
+        None => {
+            if named || cut.0 != 0 || cut.1 != 0 {
+                return None;
+            }
+            false
+        },
+    };
+    Some(ReplayPlan { restore, after: if restore { cut.0 } else { applied }, through: commit })
+}
+
 // Fold the ordered suffix [start, end) into the complete application state
 // (including active votes, session high-water mark, tokens and results), or
 // into a cumulative digest. No property of the transition or hash is assumed.
@@ -280,6 +332,107 @@ pub proof fn checkpoint_preserves<S, E, Answer>(
     let image = replay(prior, log, 0, count, step);
     suffix_replay(image, log, count, end - base, step);
     preserves_recovery(prior, log, 0, count, applied - base, committed - base, end - base, step, ask);
+}
+
+/// The working state can be *ahead* of the selected cut. Its first missing
+/// entry need not be the first entry in the shortened journal.
+proof fn replay_retained<S, E>(
+    seed: S, log: Seq<E>, cut: int, after: int, through: int, step: spec_fn(S, E) -> S,
+)
+    requires 0 <= cut <= after <= through <= log.len(),
+    ensures replay(replay(seed, log, 0, after, step), log.skip(cut), after - cut, through - cut, step)
+        == replay(seed, log, 0, through, step),
+    decreases through - after,
+{
+    if after < through {
+        replay_retained(seed, log, cut, after, through - 1, step);
+        assert(log.skip(cut)[through - cut - 1] == log[through - 1]);
+    }
+}
+
+/// Every crash prefix of a checkpoint publication, including the first
+/// (old = (0, 0)). commits[i] is the journal commit after i durable writes.
+/// Unrelated writes may intervene, and pruning and GC may finish in either
+/// order. Assign steps that never complete ordinals beyond the crash.
+///
+/// Disk assumptions
+/// * The frozen generation and its reference survive their file and directory
+///   barriers. Only the journal's atomic selector + prefix deletion switches
+///   authority. An interrupted batch can land on either side. Receipt pruning
+///   and retirement of the old generation wait for the confirmed switch.
+/// * Under the exclusive lease, decoding, origin and receipt checks bind each
+///   usable image and working state to the indicated prefix of the same log.
+///   Failed reads, authentication or installation abort open. Successful
+///   application of an entry implements step. The tail may be uncommitted.
+/// * Commits never regress. A protected reply has an earlier journal write
+///   covering it (ack_at). Process death preserves all written batches.
+///   Power loss preserves only forced replies. See local_recovery for the
+///   weaker guarantee on unforced local transactions.
+///
+/// Either image may be missing or mismatched. Only the selected one matters.
+/// An accepted plan reconstructs exactly the untrimmed committed history,
+/// including concurrent commits and every earlier protected reply.
+pub proof fn checkpoint_crash_prefix<S, E>(
+    seed: S, log: Seq<E>, step: spec_fn(S, E) -> S,
+    old: (u64, u64), next: (u64, u64),
+    old_image: Option<(u64, u64)>, next_image: Option<(u64, u64)>,
+    files: nat, reference: nat, switch: nat, prune: nat, retire: nat, prefix: nat,
+    applied: u64, commits: Seq<u64>, ack_at: nat, acknowledged: u64,
+)
+    requires
+        prefix < commits.len(), commits[prefix as int] <= log.len(),
+        forall|i: int, j: int| 0 <= i <= j < commits.len() ==>
+            #[trigger] commits[i] <= #[trigger] commits[j],
+        ack_at <= prefix, acknowledged <= commits[ack_at as int],
+        old.0 == 0 ==> old.1 == 0,
+        old.0 < next.0, old.0 <= commits[0],
+        switch <= prefix ==> next.0 <= commits[switch as int],
+        files < reference < switch, switch < prune, switch < retire,
+    ensures ({
+        let commit = commits[prefix as int];
+        let published = switch <= prefix;
+        let selected = if published { next } else { old };
+        let image = if published { next_image } else { old_image };
+        let retained = if published { log.skip(next.0 as int) } else { log.skip(old.0 as int) };
+        let receipt_floor = if prune <= prefix { next.0 } else { old.0 };
+        let plan = reopen(selected, selected.0 != 0, image, applied, commit);
+        let expected = if selected.0 == 0 { None } else { Some(selected) };
+        (published ==> files <= prefix && reference <= prefix)
+        && (!published ==> prefix < retire)
+        && receipt_floor <= selected.0 <= commit
+        && acknowledged <= commit
+        && (plan is Some <==> image == expected && applied <= commit)
+        && (plan is Some ==> {
+            let p = plan.unwrap();
+            let start = if p.restore { image.unwrap().0 } else { applied };
+            let state = replay(seed, log, 0, start as int, step);
+            let suffix = retained.subrange(p.after - selected.0, p.through - selected.0);
+            let recovered = log.take(start as int) + suffix;
+            (p.restore <==> selected.0 != 0 && applied <= selected.0)
+            && (p.restore ==> image == Some(selected))
+            && selected.0 <= start == p.after <= p.through == commit
+            && recovered == log.take(commit as int)
+            && recovered.take(acknowledged as int) == log.take(acknowledged as int)
+            && replay(state, retained, p.after - selected.0, p.through - selected.0, step)
+                == replay(seed, log, 0, commit as int, step)
+        })
+    }),
+{
+    let commit = commits[prefix as int];
+    let selected = if switch <= prefix { next } else { old };
+    let image = if switch <= prefix { next_image } else { old_image };
+    assert(acknowledged <= commit);
+    assert(selected.0 <= commit);
+    if let Some(p) = reopen(selected, selected.0 != 0, image, applied, commit) {
+        let cut = selected.0 as int;
+        let start = p.after as int;
+        let end = p.through as int;
+        let suffix = log.skip(cut).subrange(start - cut, end - cut);
+        assert(suffix =~= log.subrange(start, end));
+        assert(log.take(start) + suffix =~= log.take(end));
+        assert(log.take(end).take(acknowledged as int) =~= log.take(acknowledged as int));
+        replay_retained(seed, log, cut, start, end, step);
+    }
 }
 
 }

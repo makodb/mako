@@ -660,6 +660,18 @@ the operation offsets to the verified trim rule before retiring files or
 pruning working receipts. The source audit checks the order of the adapter
 calls. Process crash and storage tests cover the underlying I/O assumptions.
 
+`Verified::replay` uses `retention::checkpoint_replay` for direct, Raft and
+offline recovery. A working store behind the selected cut needs the image.
+At the cut it must still compare the two states. A store ahead of the cut
+continues from its own authenticated position. `checkpoint_crash_prefix`
+allows a crash at any write, including after the reference rename and before
+the selector batch. It proves that a usable plan reconstructs the exact
+committed prefix, including every reply covered by an earlier durable write.
+This relies on monotone commits, atomic selection and trim, and the host
+binding its image and working state to the same history under lease.
+Missing or mismatched selected images fail closed. A durable reference alone
+cannot change the selected cut.
+
 For the direct writer, the retention policy also requires both application
 and WAL durability before eviction. Its count and byte checks admit an
 oversized command only in isolation. The handoff lemma proves replay

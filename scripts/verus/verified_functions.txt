@@ -483,10 +483,13 @@ lib::progress::lemma_ge_lt_partition
 lib::response_refinement::commit_refines
 lib::response_refinement::reply_preserves_coverage
 lib::response_refinement::response_refines
+lib::retention::ReplayPlan::clone
 lib::retention::admit
 lib::retention::cache_fits
+lib::retention::checkpoint_crash_prefix
 lib::retention::checkpoint_due
 lib::retention::checkpoint_preserves
+lib::retention::checkpoint_replay
 lib::retention::collapse
 lib::retention::covered_reply
 lib::retention::defer_sync
@@ -499,6 +502,7 @@ lib::retention::preserves_recovery
 lib::retention::publish_cut
 lib::retention::replay
 lib::retention::replay_cached_suffix
+lib::retention::replay_retained
 lib::retention::suffix_replay
 lib::retention::valid_span
 lib::retention::wal_rotation
