@@ -305,6 +305,9 @@ struct Gate {
     closed: MakoTimestamp,
     materialization: materialization::Pending,
     history_pending: Option<u64>,
+    // Only while a local journal allows the logical history cutoff to
+    // run ahead of the durable row receipt. Cleared on handoff.
+    journal_bound: bool,
 }
 #[derive(Default)]
 struct Load {
@@ -706,10 +709,13 @@ impl StateMachine for State {
         &self,
         sync: raft_host::SyncJournal,
     ) -> std::result::Result<bool, raft_host::HostError> {
-        self.persistent
+        let bound = self
+            .persistent
             .bind_local_journal(sync)
             .map_err(engine)
-            .map_err(ownership::application_error)
+            .map_err(ownership::application_error)?;
+        self.gate.lock().journal_bound = bound;
+        Ok(bound)
     }
 
     fn flush_local(&self, retire: bool) -> std::result::Result<(), raft_host::HostError> {
@@ -717,7 +723,11 @@ impl StateMachine for State {
         self.persistent
             .flush_local(retire)
             .map_err(engine)
-            .map_err(ownership::application_error)
+            .map_err(ownership::application_error)?;
+        if retire {
+            self.gate.lock().journal_bound = false;
+        }
+        Ok(())
     }
 
     fn complete_bootstrap(
@@ -814,9 +824,18 @@ impl StateMachine for State {
             let retained = index.fingerprints.split_off(&p.index);
             let obsolete = std::mem::replace(&mut index.fingerprints, retained);
             index.base = p.index;
+            let journal_bound = gate.journal_bound;
             drop(index);
             drop(gate);
             drop(obsolete);
+            // A collector pass can precede the row flush that covers
+            // its mark. Retry on the checkpoint worker before another
+            // cut can compact more hot rows under the old history low.
+            if journal_bound && !self.persistent.history_mark().0.is_zero() {
+                self.persistent
+                    .refresh_history()
+                    .map_err(|e| e.to_string())?;
+            }
         }
         Ok(())
     }

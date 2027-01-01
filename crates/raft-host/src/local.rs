@@ -712,14 +712,11 @@ impl LocalHost {
             status.durable_sequence = disk.journal.sequence;
         }
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            // A forced append covers this entry and its predecessors. Replay
+            // rebuilds controls too. Materializing an SST per session here
+            // would put unrelated row compactions on the append path.
             let result = self.0.machine.apply_ordered(position, entry).map_err(|e| e.to_string());
             result.and_then(|()| {
-                if self.0.deferred && !defer {
-                    self.0
-                        .machine
-                        .flush_local(false)
-                        .map_err(|e| e.to_string())?;
-                }
                 if self.0.machine.applied_position()? == position {
                     Ok(())
                 } else {

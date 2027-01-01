@@ -415,7 +415,16 @@ impl Database {
     /// It makes no claim about a backup boundary or concurrent writes.
     pub fn flush_history(&self) -> Result<()> {
         self.ensure_serving()?;
-        self.rocks().native.flush_history(crate::layout::META)?;
+        let rocks = self.rocks();
+        rocks.native.flush_history(crate::layout::META)?;
+        // An idle database may never publish another cutoff. Revisit
+        // pending families in the generation we just flushed. Only a
+        // distributed database can have a local journal.
+        if rocks.native.supports_local_journal() {
+            rocks
+                .refresh_changed(rocks.cutoff())
+                .inspect_err(|_| self.fence())?;
+        }
         Ok(())
     }
 
@@ -425,6 +434,7 @@ impl Database {
         self.ensure_distributed()?;
         let rocks = self.rocks();
         if !rocks.cutoff().is_zero() {
+            rocks.native.flush_local(false)?;
             rocks.refresh_history().inspect_err(|_| self.fence())?;
             for family in rocks.native.row_families(crate::layout::META) {
                 rocks.native.compact_history(&family)?;

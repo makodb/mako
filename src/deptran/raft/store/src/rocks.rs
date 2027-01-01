@@ -200,6 +200,9 @@ impl RocksBase {
             self.db.flush_wal(true).map_err(io::Error::other)?;
             self.unforced_tail = false;
             let mut options = FlushOptions::default();
+            // This switch is required on the append path. Skip the
+            // prediction, leaving real backpressure to the next Write.
+            options.set_allow_write_stall(true);
             options.set_wait(false);
             self.db.flush_opt(&options).map_err(io::Error::other)?;
         }
@@ -306,10 +309,10 @@ impl Base for RocksBase {
             self.db.flush_wal(true).map_err(io::Error::other)?;
             self.unforced_tail = false;
         }
-        // Rotation saves work at the next open. Even wait=false can block
-        // *before* rotation while RocksDB waits for L0 compaction. Coalesce
-        // requests behind one worker. The synchronous WAL barrier above
-        // covers every cut, including those that share this rotation.
+        // Rotation saves work at the next open. Let this worker wait for
+        // L0 compaction even with wait=false. Coalescing requests while
+        // it waits keeps optional switches from stopping journal writes.
+        // The synchronous WAL barrier above covers every cut.
         self.check_rotation()?;
         if self.rotation.is_none() {
             let db = Arc::clone(&self.db);
@@ -417,39 +420,74 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    fn blocked_journal(dir: &Path, sync: bool) -> (RocksBase, mpsc::Sender<()>) {
+        let mut base = RocksBase::open_journal(&dir.join("journal"), true, sync).unwrap();
+        let (entered, compacting) = mpsc::channel();
+        let (release, pause) = mpsc::channel();
+        let mut opts = options::database().unwrap();
+        opts.create_if_missing(true);
+        opts.set_level_zero_file_num_compaction_trigger(2);
+        opts.set_level_zero_slowdown_writes_trigger(3);
+        opts.set_level_zero_stop_writes_trigger(4);
+        let mut first = Some((entered, pause));
+        opts.set_compaction_filter("pause", move |_: u32, _: &[u8], _: &[u8]| {
+            if let Some((tx, pause)) = first.take() {
+                let _ = tx.send(());
+                let _ = pause.recv_timeout(Duration::from_secs(20));
+            }
+            rocksdb::CompactionDecision::Keep
+        });
+        // Two overlapping L0 files start compaction. A third would
+        // slow writers, so manual flush waits even with wait=false.
+        base.db = DB::open(&opts, dir.join("blocked")).unwrap().into();
+        for n in 0..2 {
+            // Use a range in each file. Single-key files can move
+            // trivially even when they have different versions of one key.
+            base.db.put(b"first", [n]).unwrap();
+            base.db.put(b"last", [n]).unwrap();
+            base.db.flush().unwrap();
+        }
+        compacting.recv_timeout(Duration::from_secs(10)).unwrap();
+        (base, release)
+    }
+
+    #[test]
+    fn required_journal_switch_progresses_during_compaction() {
+        let dir = std::env::temp_dir().join(format!("raft-switch-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let (mut base, release) = blocked_journal(&dir, true);
+        let wal = base.local_wal().unwrap();
+        base.append_unforced(&[Op::Put(b"large".to_vec(), vec![1; 33 << 20])])
+            .unwrap();
+        // The second append must first force and switch the oversized
+        // active buffer. Only the tiny entry belongs to the new buffer.
+        base.append_unforced(&[Op::Put(b"next".to_vec(), vec![2])])
+            .unwrap();
+        assert!(base.unforced_tail);
+        assert_eq!(
+            base.db
+                .property_int_value("rocksdb.num-entries-active-mem-table")
+                .unwrap(),
+            Some(1)
+        );
+        // Only the blocked callback owns the receiver. A timeout drops it.
+        release.send(()).expect("switch waited for compaction");
+        wal.sync_live().unwrap();
+        drop(base);
+        let db = RocksBase::open_journal(&dir.join("blocked"), false, true).unwrap();
+        assert_eq!(db.get(b"large").unwrap().unwrap().len(), 33 << 20);
+        assert_eq!(db.get(b"next").unwrap(), Some(vec![2]));
+        drop(db);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn checkpoint_publication_and_following_writes_do_not_wait_for_compaction() {
         for sync in [true, false] {
             let dir =
                 std::env::temp_dir().join(format!("raft-compaction-{}-{sync}", std::process::id()));
             std::fs::create_dir(&dir).unwrap();
-            let mut base = RocksBase::open_journal(&dir.join("journal"), true, sync).unwrap();
-            let (entered, compacting) = mpsc::channel();
-            let (release, pause) = mpsc::channel();
-            let mut opts = options::database().unwrap();
-            opts.create_if_missing(true);
-            opts.set_level_zero_file_num_compaction_trigger(2);
-            opts.set_level_zero_slowdown_writes_trigger(3);
-            opts.set_level_zero_stop_writes_trigger(4);
-            let mut first = Some(entered);
-            opts.set_compaction_filter("pause", move |_: u32, _: &[u8], _: &[u8]| {
-                if let Some(tx) = first.take() {
-                    let _ = tx.send(());
-                    let _ = pause.recv_timeout(Duration::from_secs(20));
-                }
-                rocksdb::CompactionDecision::Keep
-            });
-            // Two overlapping L0 files start compaction. A third would
-            // slow writers, so manual flush waits even with wait=false.
-            base.db = DB::open(&opts, dir.join("blocked")).unwrap().into();
-            for n in 0..2 {
-                // Use a range in each file. Single-key files can move
-                // trivially even when they have different versions of one key.
-                base.db.put(b"first", [n]).unwrap();
-                base.db.put(b"last", [n]).unwrap();
-                base.db.flush().unwrap();
-            }
-            compacting.recv_timeout(Duration::from_secs(10)).unwrap();
+            let (mut base, release) = blocked_journal(&dir, sync);
             let (done, progress) = mpsc::channel();
             let published = std::thread::scope(|scope| {
                 let owner = &mut base;

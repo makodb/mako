@@ -162,6 +162,7 @@ journal::bootstrap::shared_learner_resumes_each_partial_marker_removal	debug,rel
 journal::bootstrap::temporary_read_and_write_failures_leave_creation_retryable	debug,release,regular	debug,regular	disk-crash	-	-
 journal::changed_earlier_command_with_an_identical_last_entry_is_refused	debug,release,regular	debug,regular	tmpfs	-	-
 journal::checkpoint_ahead_of_selected_data_checks_overlap_then_installs_and_restarts	debug,release,regular	debug,regular	tmpfs	-	-
+journal::checkpoints::checkpoint_installs_a_previously_unflushed_history_cutoff	debug,release,regular	debug,release,regular	tmpfs	clock, lease or expiry behavior	-
 journal::checkpoints::covered_open_and_next_cut_do_not_read_unchanged_rows	debug,release,regular	debug,release,regular	disk-wal	native row, iterator or comparator boundary	-
 journal::checkpoints::inventory_and_lengths_are_checked_even_with_applied_suffix	debug,release,regular	debug,regular	tmpfs	-	-
 journal::checkpoints::unused_damage_is_rejected_before_restore_or_enrollment	debug,release,regular	debug,regular	tmpfs	-	-
@@ -199,6 +200,7 @@ journal::offline_rebuild_rejects_a_fork_before_writing_source_or_destination	deb
 journal::overwrites_and_deletes_reopen_after_clean_and_sudden_stops	debug,release,regular	debug,release,regular	disk-crash	signal handling or native exit callback	-
 journal::pending_install_must_match_the_selected_journal_image	debug,release,regular	debug,regular	tmpfs	-	-
 journal::power::concurrent_decisions_recover_in_one_order	debug,release,regular	debug,release,regular	disk-wal	signal handling or native exit callback	-
+journal::power::controls_replay_after_kill_and_power_cut_without_per_session_files	debug,release,regular	debug,release,regular	disk-wal	signal handling or native exit callback	-
 journal::power::empty_sync_batch_forces_an_earlier_transaction	debug,release,regular	debug,release,regular	disk-wal	signal handling or native exit callback	-
 journal::power::first_unforced_transaction_can_disappear_entirely	debug,release,regular	debug,release,regular	disk-wal	signal handling or native exit callback	-
 journal::power::full_journal_recovers_a_prepare_during_the_first_checkpoint	debug,release,regular	debug,release,regular	disk-wal	signal handling or native exit callback	-

@@ -1,8 +1,9 @@
 //! Row persistence with an external, ordered journal. Only a checked direct
 //! owner can bind it. Until then (including bootstrap and replay), and after
 //! handoff, the normal synchronous row WAL remains enabled.
-use super::{error, BlobError, Mutex, Options, RocksBlobs, WriteBatch};
+use super::{error, versioned::Timestamp, BlobError, Mutex, Options, RocksBlobs, WriteBatch};
 use rocksdb::WriteBufferManager;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, MutexGuard};
 
 type Barrier = Arc<dyn Fn() -> std::io::Result<()> + Send + Sync>;
@@ -10,12 +11,17 @@ type Barrier = Arc<dyn Fn() -> std::io::Result<()> + Send + Sync>;
 pub(super) struct Rows {
     buffers: WriteBufferManager,
     state: Mutex<State>,
+    manual: AtomicUsize,
 }
 
 #[derive(Default)]
 pub(super) struct State {
     barrier: Option<Barrier>,
     dirty: bool,
+    // The logical mark can run ahead of the atomic row image. Only the
+    // covered mark permits an independent MANIFEST low edit.
+    history: Timestamp,
+    covered: Timestamp,
 }
 
 impl State {
@@ -24,6 +30,7 @@ impl State {
             let sync = self.barrier.as_ref().expect("dirty rows have a journal");
             sync()?;
             rows.flush_families()?;
+            self.covered = self.history;
             self.dirty = false;
         }
         Ok(())
@@ -47,12 +54,16 @@ impl Rows {
             .get_options_from_string("avoid_flush_during_shutdown=true;max_bgerror_resume_count=0")
             .map_err(error)?;
         options.set_atomic_flush(true);
+        // One HIGH flush and up to two LOW compactions. Under L0 pressure
+        // metadata can progress alongside a long-running data compaction.
+        options.set_max_background_jobs(3);
         options.set_max_total_wal_size(u64::MAX);
         let buffers = WriteBufferManager::new_write_buffer_manager(4 * Self::FAMILY_BYTES, false);
         options.set_write_buffer_manager(&buffers);
         Ok(Self {
             buffers,
             state: Mutex::default(),
+            manual: AtomicUsize::new(0),
         })
     }
 
@@ -70,8 +81,22 @@ impl Rows {
         if self.buffers.get_usage() >= Self::DRAIN {
             state.drain(rows)?;
         }
+        // CompactRange can switch memtables while this write is running.
+        // Its registration and our check are serialized by the row lock.
+        if self.manual.load(Ordering::Acquire) != 0 {
+            let force = state.barrier.as_ref().expect("bound journal");
+            force()?;
+        }
         state.dirty = true;
         rows.db.write_without_wal(batch).map_err(error)
+    }
+}
+
+pub(super) struct Manual<'a>(&'a Rows);
+
+impl Drop for Manual<'_> {
+    fn drop(&mut self) {
+        self.0.manual.fetch_sub(1, Ordering::Release);
     }
 }
 
@@ -103,8 +128,7 @@ impl RocksBlobs {
         Ok(())
     }
 
-    // Checkpoint and manual compaction can themselves switch memtables.
-    // Keep the guard until the entire native operation has completed.
+    // A checkpoint or a new family can itself switch memtables.
     pub(super) fn before_flush(&self) -> Result<Option<MutexGuard<'_, State>>, BlobError> {
         let Some(local) = &self.local else {
             return Ok(None);
@@ -112,6 +136,52 @@ impl RocksBlobs {
         let mut state = local.lock()?;
         state.drain(self)?;
         Ok(Some(state))
+    }
+
+    // A bound owner has just drained all dirty families. Synchronous
+    // recovery writes also need an explicit flush before a checkpoint.
+    pub(super) fn flushed(&self) -> Result<Option<MutexGuard<'_, State>>, BlobError> {
+        let guard = self.before_flush()?;
+        if guard.as_ref().is_none_or(|state| state.barrier.is_none()) {
+            self.flush_families()?;
+        }
+        Ok(guard)
+    }
+
+    // Do not hold the row lock across the actual range rewrite. Until the
+    // last such operation returns every new batch must already be covered
+    // when it enters RocksDB, including between two manual passes.
+    pub(super) fn before_compaction(&self) -> Result<Option<Manual<'_>>, BlobError> {
+        let _journal = self.before_flush()?;
+        Ok(self.local.as_ref().map(|local| {
+            local.manual.fetch_add(1, Ordering::Relaxed);
+            Manual(local)
+        }))
+    }
+
+    /// Record a logical history cutoff after the batch containing it.
+    /// Unbound writes already use the synchronous row WAL. A drain racing
+    /// publication can only leave the marker more durable than necessary.
+    pub fn publish_history(&self, cutoff: Timestamp) -> Result<(), BlobError> {
+        if let Some(local) = &self.local {
+            let mut state = local.lock()?;
+            state.history = cutoff;
+            if !state.dirty {
+                state.covered = cutoff;
+            }
+        } else {
+            self.sync_wal()?;
+        }
+        Ok(())
+    }
+
+    /// Cap physical history collection at the last durable marker. A
+    /// concurrent flush can only advance this limit.
+    pub fn covered_history(&self, cutoff: Timestamp) -> Result<Timestamp, BlobError> {
+        match &self.local {
+            Some(local) => Ok(cutoff.min(local.lock()?.covered)),
+            None => Ok(cutoff),
+        }
     }
 
     pub fn supports_local_journal(&self) -> bool {

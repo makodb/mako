@@ -3926,6 +3926,15 @@ impl FlushOptions {
             ffi::rocksdb_flushoptions_set_wait(self.inner, c_uchar::from(wait));
         }
     }
+
+    /// Allow the flush to proceed even when RocksDB predicts a write stall.
+    /// Subsequent writes remain subject to normal slowdown and stop limits.
+    /// Defaults to false. Independent of `set_wait`.
+    pub fn set_allow_write_stall(&mut self, allow: bool) {
+        unsafe {
+            ffi::rocksdb_flushoptions_set_allow_write_stall(self.inner, c_uchar::from(allow));
+        }
+    }
 }
 
 impl Default for FlushOptions {
@@ -4847,6 +4856,14 @@ impl CompactOptions {
                 self.inner,
                 c_uchar::from(v),
             );
+        }
+    }
+
+    /// Allow the flush preceding manual compaction to proceed even when
+    /// RocksDB predicts a write stall. Defaults to false.
+    pub fn set_allow_write_stall(&mut self, allow: bool) {
+        unsafe {
+            ffi::rocksdb_compactoptions_set_allow_write_stall(self.inner, c_uchar::from(allow));
         }
     }
 

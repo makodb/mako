@@ -2,6 +2,41 @@
 //! process, including the RocksDB and journal workers counted in /proc/self/io.
 use super::*;
 
+#[test]
+fn checkpoint_installs_a_previously_unflushed_history_cutoff() {
+    use mako_rocksdb::HistoryWindow;
+
+    let dir = Directory::new();
+    let root = dir.0.join("group");
+    let members = group(&root, true).unwrap();
+    let db = members.database(22).unwrap();
+    db.put(b"hot", b"first").unwrap();
+    db.put(b"hot", b"second").unwrap();
+    let at = db.snapshot().timestamp().unwrap();
+    db.set_history_window(HistoryWindow::Seconds(0)).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    while db.history_status().unwrap().cutoff < at {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // No further mark will wake the collector. A checkpoint publishes
+    // the receipt and must revisit the outstanding native low itself.
+    db.set_history_window(HistoryWindow::KeepAll).unwrap();
+    let cutoff = db.history_status().unwrap().cutoff;
+    members.checkpoint().unwrap();
+    drop((db, members));
+
+    // Inspect before Mako's normal startup reconciliation can repair it.
+    let raw = layout::reopen(&root.join("databases/22"), true);
+    let low = raw
+        .get_full_history_ts_low(raw.cf_handle("default").unwrap())
+        .unwrap();
+    assert_eq!(
+        low,
+        (u128::from_be_bytes(cutoff.to_be_bytes()) + 1).to_be_bytes()
+    );
+}
+
 fn largest_table(path: &Path) -> PathBuf {
     fs::read_dir(path)
         .unwrap()

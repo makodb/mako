@@ -303,8 +303,9 @@ impl RocksBlobs {
             .map_err(|_| BlobError::corruption("invalid RocksDB history low".into()))
     }
 
+    /// The caller derives the low from a covered cutoff. This MANIFEST
+    /// edit never switches memtables and needs no row lock.
     pub fn advance_history(&self, family: &str, low: Timestamp) -> Result<(), BlobError> {
-        let _journal = self.before_flush()?;
         self.db
             .increase_full_history_ts_low(&self.family(family)?, low)
             .map_err(error)
@@ -335,14 +336,15 @@ impl RocksBlobs {
             .collect()
     }
 
-    /// Drain dirty memtables one at a time. Include metadata so an idle
-    /// family need not keep a shared WAL live. New tables and later writes
-    /// can wait for the next pass. No family lock spans the native wait.
+    /// Local journal rows and receipts must be flushed atomically. Other
+    /// stores drain dirty memtables one at a time, including metadata so
+    /// an idle family need not keep a shared WAL live.
     pub fn flush_history(&self, metadata: &str) -> Result<(), BlobError> {
         if self.local.is_some() {
             return self.flush();
         }
         let mut options = FlushOptions::default();
+        options.set_allow_write_stall(true);
         options.set_wait(true);
         let rows = self.row_families(metadata);
         let mut start = None;
@@ -390,9 +392,10 @@ impl RocksBlobs {
         start: Option<&[u8]>,
         end: Option<&[u8]>,
     ) -> Result<(), BlobError> {
-        let _journal = self.before_flush()?;
+        let _manual = self.before_compaction()?;
         let cf = self.family(family)?;
         let mut options = rocksdb::CompactOptions::default();
+        options.set_allow_write_stall(true);
         options.set_bottommost_level_compaction(rocksdb::BottommostLevelCompaction::Force);
         for _ in 0..2 {
             self.db.compact_range_cf_opt(&cf, start, end, &options);
@@ -663,6 +666,9 @@ impl Snapshot {
         )
     }
 }
+
+#[cfg(test)]
+mod compaction_tests;
 
 #[cfg(test)]
 mod tests {

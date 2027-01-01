@@ -132,6 +132,148 @@ fn before_checkpoint(root: &Path, journal: &Path) {
     fs::write(root.join("before-checkpoint"), len.to_string()).unwrap();
 }
 
+#[test]
+fn controls_replay_after_kill_and_power_cut_without_per_session_files() {
+    use mako_rocksdb::{HistoryOptions, SessionLimits};
+    use mako_runtime::{
+        rpc::Network,
+        wire::{ErrorCode, GatewaySession, Message, Reply},
+    };
+    const WAIT: Duration = Duration::from_secs(15);
+    const LIMIT: u64 = 403 << 20;
+    let limits = SessionLimits {
+        window: 9,
+        ..SessionLimits::default()
+    };
+    let open = |root: &Path, create| {
+        let mut cfg = config(root);
+        cfg.persistence.as_mut().unwrap().create = create;
+        let address = cfg.listen.clone();
+        let db = DB::open_config(cfg).unwrap();
+        db.wait_ready(WAIT).unwrap();
+        (db, address)
+    };
+    let net = Network::default();
+    if let Some(root) = std::env::var_os(CHILD).map(PathBuf::from) {
+        let (db, address) = open(&root, true);
+        let session = || match net
+            .call(&address, Message::OpenSession(None), WAIT)
+            .unwrap()
+        {
+            Reply::Session(Ok(Some(session))) => session,
+            r => panic!("open session: {r:?}"),
+        };
+        // Count actual row flushes. Bottommost compaction can replace
+        // bootstrap files independently of the sessions being tested.
+        let flushes = || {
+            Ok(fs::read_to_string(data(&root).join("LOG"))?
+                .lines()
+                .filter(|line| line.contains(r#""event": "flush_started""#))
+                .count())
+        };
+        let before = live::baseline(&[&db], flushes);
+        assert!(before > 0, "missing bootstrap flush event");
+        db.set_session_limits(limits).unwrap();
+        db.set_checkpoint_bytes(LIMIT).unwrap();
+        db.put(b"covered", b"row").unwrap();
+        let at = db.snapshot().timestamp().unwrap();
+        db.set_history_window(HistoryWindow::Seconds(0)).unwrap();
+        let deadline = std::time::Instant::now() + WAIT;
+        while db.history_status().unwrap().cutoff < at {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let cutoff = db
+            .set_history(HistoryOptions {
+                window: Some(HistoryWindow::KeepAll),
+                max_snapshot_age_seconds: Some(7200),
+            })
+            .unwrap()
+            .cutoff;
+        let first = db.replica_status().unwrap().applied_index;
+        let mut closed = Vec::new();
+        for _ in 0..32 {
+            let s = session();
+            assert!(matches!(
+                net.call(&address, Message::CloseSession(s.client), WAIT)
+                    .unwrap(),
+                Reply::SessionClosed(Ok(()))
+            ));
+            closed.push(s);
+        }
+        let active = session();
+        assert_eq!(db.replica_status().unwrap().applied_index, first + 65);
+        assert_eq!(flushes().unwrap(), before);
+        let forced = last_wal(&log(&root).join("base")).metadata().unwrap().len();
+        fs::write(
+            root.join("controls"),
+            serde_json::to_vec(&(forced, cutoff.to_be_bytes(), closed, active)).unwrap(),
+        )
+        .unwrap();
+        db.put(b"tail", b"unforced").unwrap();
+        crash();
+    }
+
+    let dir = Directory::new();
+    let source = dir.0.join("source");
+    child(
+        "controls_replay_after_kill_and_power_cut_without_per_session_files",
+        &source,
+        None,
+    );
+    let (forced, cutoff, closed, active): (usize, [u8; 16], Vec<GatewaySession>, GatewaySession) =
+        serde_json::from_slice(&fs::read(source.join("controls")).unwrap()).unwrap();
+    let wal = last_wal(&log(&source).join("base"));
+    let (ends, _) = wal_records(&fs::read(&wal).unwrap(), forced);
+    assert_eq!(ends.len(), 5);
+    // No durable copy of the covered write or the cutoff in the row DB.
+    #[cfg(feature = "native-fixtures")]
+    {
+        let raw = layout::reopen(&data(&source), true);
+        assert_eq!(layout::get(&raw, "default", b"covered"), None);
+        assert!(raw
+            .get_full_history_ts_low(raw.cf_handle("default").unwrap())
+            .unwrap()
+            .is_empty());
+    }
+    // A kill retains every byte. Power can leave no tail or a torn record.
+    for cut in [
+        None,
+        Some(forced),
+        Some(forced + 3),
+        Some((forced + ends[1]) / 2),
+    ] {
+        let copy_dir = Directory::new();
+        let root = copy_dir.0.join("cut");
+        copy(&source, &root);
+        if let Some(size) = cut {
+            cut_wal(&root.join(wal.strip_prefix(&source).unwrap()), size);
+        }
+        let (db, address) = open(&root, false);
+        assert_eq!(db.get(b"covered").unwrap(), Some(b"row".to_vec()));
+        assert_eq!(
+            db.get(b"tail").unwrap(),
+            cut.is_none().then(|| b"unforced".to_vec())
+        );
+        assert_eq!(db.session_limits().unwrap(), limits);
+        assert_eq!(db.replica_status().unwrap().checkpoint_bytes, LIMIT);
+        let status = db.history_status().unwrap();
+        assert_eq!(status.cutoff.to_be_bytes(), cutoff);
+        assert_eq!(status.window, HistoryWindow::KeepAll);
+        assert_eq!(status.max_snapshot_age_seconds, 7200);
+        let resume = |s: GatewaySession| {
+            net.call(&address, Message::OpenSession(Some((s.client, 1))), WAIT)
+                .unwrap()
+        };
+        assert!(matches!(resume(active), Reply::Session(Ok(Some(s))) if s == active));
+        for &s in &closed {
+            assert!(
+                matches!(resume(s), Reply::Session(Err(e)) if e.code == ErrorCode::SessionExpired)
+            );
+        }
+    }
+}
+
 // A stop after the selector write lets us simulate cuts *inside* that
 // synchronous batch, before its barrier completed. Retain every earlier
 // record, including a setting that triggered the cut. The image, selector

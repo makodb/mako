@@ -160,7 +160,7 @@ impl Store {
     pub fn publish_history(&self, mark: crate::history::Mark) -> Result<(), BlobError> {
         let (cutoff, _) = mark;
         if !cutoff.is_zero() {
-            self.native.sync_wal()?;
+            self.native.publish_history(cutoff.to_be_bytes())?;
         }
         // Publish before the first native edit. An older reader racing
         // FailIfReadCollapsedHistory must already see the typed floor.
@@ -169,8 +169,16 @@ impl Store {
         Ok(())
     }
 
+    // A journal-backed mark is immediately authoritative for reads and
+    // votes. MANIFEST edits must also survive opening the older row image
+    // before replay, so limit physical collection to its durable cutoff.
+    fn covered_cutoff(&self, cutoff: MakoTimestamp) -> Result<MakoTimestamp, BlobError> {
+        MakoTimestamp::from_be_bytes(self.native.covered_history(cutoff.to_be_bytes())?)
+            .ok_or_else(|| BlobError::corruption("invalid covered history cutoff".into()))
+    }
+
     pub fn refresh_history(&self) -> Result<(), BlobError> {
-        let cutoff = self.cutoff();
+        let cutoff = self.covered_cutoff(self.cutoff())?;
         if !cutoff.is_zero() {
             self.reconcile(cutoff, true)?;
         }
@@ -181,6 +189,7 @@ impl Store {
     /// acquiring the immutable catalog and hold neither lock during I/O.
     /// Concurrent writes are above this cutoff and stay pending.
     pub fn refresh_changed(&self, cutoff: MakoTimestamp) -> Result<(), BlobError> {
+        let cutoff = self.covered_cutoff(cutoff)?;
         let ids: Vec<_> = crate::mutex(&self.pending).keys().copied().collect();
         if !cutoff.is_zero() && !ids.is_empty() {
             let names = Arc::clone(&self.names.read().unwrap());
@@ -276,7 +285,7 @@ impl Store {
                         ));
                     }
                     self.native.ensure_family(name)?;
-                    self.reconcile_family(name, self.cutoff(), true)?;
+                    self.reconcile_family(name, self.covered_cutoff(self.cutoff())?, true)?;
                     Arc::make_mut(&mut names).insert(id, name.to_owned());
                 }
             }

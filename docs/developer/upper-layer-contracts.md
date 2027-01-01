@@ -687,8 +687,14 @@ at different positions cannot have conflicting final outcomes.
 
 The journal adapter forces the current WAL before rotating a full memtable.
 While a checkpoint worker may switch WALs, appends use synchronous writes.
-The trusted row adapter serializes unlogged batches with all flush paths.
-It forces the journal before atomically publishing rows and metadata. This
+The direct writer forces session open, close, expiry, configuration, touch,
+seal and saved replies, history settings and marks, and checkpoint policy
+changes in the journal. The same rule covers each independent-shard vote
+and decision. All of these effects can be replayed from an earlier working
+receipt. None requires an SST for each record.
+
+The trusted row adapter forces the journal before atomically publishing
+rows and metadata. It serializes unlogged batches with row flushes. This
 relies on RocksDB's ordered write queue checking memtable switches before
 the next write, arena accounting across families, and disabled destructor
 and automatic error-recovery flushes. Native tests cross the switch threshold
@@ -696,6 +702,41 @@ in one batch and inject a failing barrier. These arguments assume successful
 syncs persist the preceding bytes and an interrupted WAL ends in a prefix
 that may include part of the next record. Recovery rejects interior
 corruption, gaps and divergent history.
+
+| Local operation | What can wait and why |
+|---|---|
+| Bind after bootstrap or replay | Drain synchronous row WAL batches and queued switches before enabling WAL-free writes. |
+| Row pressure, new family, explicit or cold flush | The next write after 32 MiB of allocated arenas across families drains the journal and rows under the row lock. A single batch can cross this threshold. Family creation also serializes a possible native switch. |
+| Checkpoint and trimming | Freeze forces the journal, flushes rows and receipts together and excludes writes through capture. With the memtables drained, the non-2PC RocksDB checkpoint uses `u64::MAX` to skip its implicit second flush. Sync the image before selecting it. Force the selector and trim before pruning working receipts and flushing the updated boundary. |
+| Handoff and clean close | Force through the applied index, materialize queued batches and drain dirty rows before retiring the binding and restoring synchronous row writes. Shutdown joins an active checkpoint worker and requests cancellation before joining native workers. |
+| Manual range compaction | Drain and register the operation under the row lock, then release it for the rewrite. Until the last operation returns, force the journal before each overlapping batch enters RocksDB because the native call can flush internally. |
+
+Explicit row flushes and the flush inside manual compaction set
+`allow_write_stall`. This skips the predicted-stall wait across families,
+including empty ones. It does not skip completion of a synchronous flush.
+Local rows allow three background jobs, one flush and up to two compactions
+under pressure. The pinned RocksDB schedules extra compaction capacity by
+eight metadata L0 files with the default trigger of four. Slowdown at 20
+and stopping at 36 still apply to writes across the DB, as do the native
+memtable and pending-byte limits. These are backpressure thresholds. Work
+already in progress can overshoot them.
+
+Appends can wait for ring capacity or eviction sync before the direct
+writer lock. They then contend with checkpoint freeze and selection.
+Inside the lock, WAL writes, a forced sync, rotation at 32 MiB of active
+journal memory, row pressure and native write stalls can all block.
+The required journal switch skips predicted stalls but still does file
+I/O. The optional checkpoint rotation instead lets one worker wait for
+the journal's own compaction. Requests coalesce while it waits and
+appends use synchronous WAL writes. Bypassing that wait could create
+enough small journal files to stop writes. A structural journal flush
+or close joins this worker. Receipt pruning after selection runs outside
+the direct writer lock but takes the application gate. Hashing and
+compacting the private checkpoint run outside both locks.
+
+None of these waits has a wall-clock bound. A saturated worker pool,
+stopped writes or slow I/O can delay a whole group. Native cancellation
+cannot interrupt an in-flight filesystem call or callback.
 
 The obsolete scalar coordinator
 remains a historical proof/test target under `sto-core/verification`, outside
@@ -895,11 +936,20 @@ head requires evidence of the exact version. Equality covers the HLC,
 writer term and optional bytes. Empty bytes differ from a deletion. A
 conflict at a retained timestamp is corruption.
 
-The row store persists the cutoff with the log receipt and clock. The cutoff
-applies to reads and votes immediately. The background worker can install
-the native compaction thresholds later. Each threshold may lag the durable
-cutoff's successor, and cannot pass it. Open and checkpoint installation
-catch up any outstanding edits.
+The row store batches the cutoff with the log receipt and clock. The cutoff
+applies to reads and votes immediately. A MANIFEST edit can survive a lost
+memtable. While bound to a local journal the row adapter tracks both the
+latest cutoff and the one covered by a successful atomic flush. A failed
+barrier or flush cannot advance coverage. The collector caps each sweep at
+the covered cutoff and keeps newer families pending. After receipt pruning
+the local checkpoint worker retries those families outside the index,
+application and row locks. Otherwise repeated hot cuts could compact under
+a stale low until the next logical advance. The hourly cold flush also
+revisits pending families even if there is no further cutoff change.
+The per-family MANIFEST edits run outside the row lock. Other row stores retain their
+WAL barrier before publication. Each threshold may lag the durable cutoff's
+successor and cannot pass it. Open and checkpoint installation catch up
+outstanding edits.
 
 Earlier versions are eligible for compaction. For each key the engine keeps
 every newer version and the newest version at or below the cutoff. If the

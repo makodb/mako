@@ -25,11 +25,16 @@ would violate exclusivity. Empty slices with a null C data pointer become
 exercises these callbacks in dynamic and default families across reopen,
 concurrent reads, bounded iteration and compaction.
 
+`FlushOptions` and `CompactOptions` expose the C API's `allow_write_stall`.
+Mako uses this to avoid waiting for a predicted write stall before a
+flush while holding a row lock. Both defaults and native write limits
+are unchanged.
+
 Mako's workspace, standalone sharding and standalone Raft manifests select this
 copy through `[patch.crates-io]`. This keeps ownership code in the upstream
-wrapper; `mako-rocksdb-store` still forbids unsafe code. Remove the override when
-an upstream release includes both fixes. This directory is external dependency
-code, excluded from Mako component LOC.
+wrapper. `mako-rocksdb-store` still forbids unsafe code. Remove the override when
+an upstream release includes both fixes and these bindings. This directory
+is external dependency code, excluded from Mako component LOC.
 
 Regression coverage includes repeated invalid column-family listings in the
 byte-store component and `open_options_and_schema_mismatches_fail_explicitly`

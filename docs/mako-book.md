@@ -351,9 +351,9 @@ controls separately from active HLC controls.
 
 <!-- component-inventory:start -->
 
-Counted 43 accounting units across 4,845 owned source files:
-**894,936 nonblank lines**
-and 966,480 physical lines including blanks. Excluded
+Counted 43 accounting units across 4,846 owned source files:
+**895,578 nonblank lines**
+and 967,148 physical lines including blanks. Excluded
 627 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
@@ -365,10 +365,10 @@ and 966,480 physical lines including blanks. Excluded
 | `mako-mongodb-collation` | 326 | 311 | 0 | 0 | 15 | 0 | 0 / 1 | 12 |
 | `mako-mongodb-compression` | 321 | 309 | 0 | 0 | 12 | 0 | 0 / 1 | 8 |
 | `mako-mongodb-decimal` | 262 | 206 | 0 | 0 | 56 | 0 | 0 / 1 | 9 |
-| `mako-rocksdb` | 19,581 | 3,736 | 15,816 | 0 | 29 | 0 | 3 / 0 | 198 |
+| `mako-rocksdb` | 19,753 | 3,736 | 15,988 | 0 | 29 | 0 | 3 / 0 | 198 |
 | `mako-rocksdb-cloud` | 1,944 | 988 | 649 | 0 | 307 | 0 | 0 / 2 | 14 |
-| `mako-rocksdb-store` | 3,631 | 2,615 | 1,016 | 0 | 0 | 0 | 1 / 1 | 80 |
-| `mako-runtime` | 52,111 | 28,545 | 22,974 | 0 | 592 | 0 | 9 / 2 | 413 |
+| `mako-rocksdb-store` | 3,931 | 2,698 | 1,233 | 0 | 0 | 0 | 1 / 1 | 82 |
+| `mako-runtime` | 52,130 | 28,564 | 22,974 | 0 | 592 | 0 | 9 / 2 | 413 |
 | `mako-sharding` | 31,862 | 16,122 | 2,587 | 13,047 | 106 | 0 | 0 / 1 | 1,025 |
 | `mako-spec-observer` | 253 | 0 | 253 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `mako-storage-api` | 1,667 | 583 | 1,084 | 0 | 0 | 0 | 1 / 5 | 62 |
@@ -385,10 +385,10 @@ and 966,480 physical lines including blanks. Excluded
 | `native-storage-support` | 9,429 | 9,417 | 0 | 0 | 12 | 0 | 0 / 0 | 0 |
 | `protocol-models` | 18,926 | 0 | 0 | 18,245 | 681 | 0 | 0 / 0 | 0 |
 | `raft-core` | 17,597 | 10,431 | 1,170 | 5,996 | 0 | 0 | 0 / 2 | 529 |
-| `raft-host` | 20,295 | 14,091 | 5,431 | 773 | 0 | 0 | 3 / 2 | 288 |
+| `raft-host` | 20,292 | 14,088 | 5,431 | 773 | 0 | 0 | 3 / 2 | 288 |
 | `raft-replay` | 1,307 | 1,167 | 140 | 0 | 0 | 0 | 1 / 0 | 17 |
-| `raft-store` | 6,809 | 5,067 | 1,742 | 0 | 0 | 0 | 1 / 1 | 235 |
-| `repository-tooling` | 25,135 | 0 | 2,593 | 0 | 22,542 | 0 | 0 / 0 | 0 |
+| `raft-store` | 6,845 | 5,103 | 1,742 | 0 | 0 | 0 | 1 / 1 | 235 |
+| `repository-tooling` | 25,177 | 0 | 2,593 | 0 | 22,584 | 0 | 0 / 0 | 0 |
 | `shard-host-core` | 894 | 894 | 0 | 0 | 0 | 0 | 0 / 1 | 66 |
 | `srpc` | 37,742 | 20,040 | 16,358 | 0 | 1,228 | 116 | 0 / 4 | 1,209 |
 | `srpc-bench` | 304 | 0 | 0 | 0 | 304 | 0 | 1 / 0 | 0 |
@@ -398,10 +398,10 @@ and 966,480 physical lines including blanks. Excluded
 | `sto-core` | 40,791 | 25,669 | 12,834 | 1,383 | 905 | 0 | 0 / 9 | 933 |
 | `sto-masstree` | 5,970 | 2,572 | 3,081 | 0 | 317 | 0 | 2 / 1 | 115 |
 | `sto-masstree-api` | 2,054 | 1,130 | 913 | 0 | 11 | 0 | 3 / 1 | 57 |
-| `sto-rocksdb` | 12,548 | 8,023 | 3,804 | 721 | 0 | 0 | 2 / 3 | 305 |
+| `sto-rocksdb` | 12,624 | 8,099 | 3,804 | 721 | 0 | 0 | 2 / 3 | 305 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,048 | 0 | 8,048 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **894,936** | **372,588** | **347,590** | **51,454** | **123,188** | **116** | | |
+| **Total** | **895,578** | **372,799** | **347,979** | **51,454** | **123,230** | **116** | | |
 
 #### Declared local production dependencies
 
@@ -496,7 +496,7 @@ This table uses the Source category, so inline tests and proofs remain included.
 | [`src/srpc/rpc/client.rs`](../src/srpc/rpc/client.rs) | 3,273 |
 | [`src/deptran/raft/core/src/node.rs`](../src/deptran/raft/core/src/node.rs) | 3,006 |
 | [`src/masstree/json.hh`](../src/masstree/json.hh) | 2,900 |
-| [`crates/mako-runtime/src/log.rs`](../crates/mako-runtime/src/log.rs) | 2,752 |
+| [`crates/mako-runtime/src/log.rs`](../crates/mako-runtime/src/log.rs) | 2,771 |
 | [`src/mako/storage/mtree_abi.cc`](../src/mako/storage/mtree_abi.cc) | 2,566 |
 | [`crates/sto-core/src/lock.rs`](../crates/sto-core/src/lock.rs) | 2,496 |
 | [`crates/sto-core/src/direct_commit.rs`](../crates/sto-core/src/direct_commit.rs) | 2,357 |
@@ -1553,12 +1553,26 @@ without a surviving decision aborts. Each transaction is complete or absent.
 The journal contains the row changes. The direct writer applies them to
 memory without a second WAL, forces the journal before flushing rows, then
 flushes row families and their receipt atomically. A row can never outlast
-its journal entry or the checkpoint that covers it. Creation, conversion,
-settings, membership, checkpoint files, selection and trimming still wait
-for disk. Recovery assumes the disk honors a successful sync and a torn
-WAL ends partway through its last record. A foreign journal, a journal
-behind the saved rows or damage inside the log still fails ownership or
-integrity checks.
+its journal entry or the checkpoint that covers it.
+
+Opening, closing or expiring a session, saving a retry result, changing a
+setting and advancing the history cutoff force the journal. Replay rebuilds
+these records, so a short session need not create a new table file. The
+barrier also covers earlier writes. Creation, conversion, membership,
+checkpoint files, selection and trimming still wait for disk. Clean close
+and adding the first replica force the journal and drain the working rows
+before giving up local ownership.
+
+Local row flushes wait for their own files. They skip RocksDB's advance
+check for a possible write stall in any family. A second compaction can
+process metadata while a large data file is being rewritten. If compaction
+falls behind, RocksDB can still slow or stop writes across the database
+until it catches up. The default thresholds are 20 and 36 level-zero files
+in a family. Slow storage can still delay writes, open and close.
+
+Recovery assumes the disk honors a successful sync and a torn WAL ends
+partway through its last record. A foreign journal, a journal behind the
+saved rows or damage inside the log still fails ownership or integrity checks.
 
 ### Opening an embedded database
 
@@ -2042,9 +2056,13 @@ installs still protect the versions they need. Only session rules can
 retire the result of a completed numbered transaction.
 
 Logical expiry precedes physical reclamation. Each server installs the
-compaction thresholds in the background. After a cutoff advance, the next
-hourly flush includes cold memtables. RocksDB schedules cold SSTs for
-periodic compaction after 24 hours. A delete can require a second pass
+compaction thresholds in the background. A local database enforces the
+journaled cutoff immediately, but waits for its marker to reach the row
+files before discarding older versions. The local checkpoint worker
+revisits pending thresholds after publishing the checkpoint. The next
+hourly flush also covers cold memtables after a cutoff advance.
+RocksDB schedules cold SSTs for periodic compaction after 24 hours.
+A delete can require a second pass
 after the first collapses its older versions. Native snapshots, retained
 files, backups and checkpoints can extend physical file lifetime. The window
 does not trim the transaction log or delete retained transaction results.

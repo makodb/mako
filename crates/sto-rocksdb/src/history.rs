@@ -323,6 +323,67 @@ mod tests {
     use crate::{distributed::Prefix, CommitTime, Position};
 
     #[test]
+    fn journal_history_lows_follow_only_successful_row_flushes() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let root = tempfile::tempdir().unwrap();
+        let mut dir = crate::directory::lock(&root.path().join("db"), true).unwrap();
+        dir.enable_local_journal();
+        let db = Database::open_locked(dir, 7, true, None, crate::Placement::Local).unwrap();
+        let table = db.distributed_table(1).unwrap();
+        let low = || db.rocks().native.history_low(&table.name).unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let count = calls.clone();
+        assert!(db
+            .bind_local_journal(Arc::new(move || {
+                if count.fetch_add(1, Ordering::SeqCst) == 0 {
+                    return Err(std::io::Error::other("injected journal sync failure"));
+                }
+                Ok(())
+            }))
+            .unwrap());
+        let ts = |at| MakoTimestamp::new(at, 0, 1).unwrap();
+        for at in [10, 20, 30] {
+            let row = Row {
+                table: 1,
+                key: vec![1],
+                value: Some(vec![at as u8]),
+                commit_time: CommitTime::new(ts(at), Default::default()),
+            };
+            db.apply_distributed(None, &[row], &vec![]).unwrap();
+        }
+        let mark = |index, at| {
+            let prefix = Prefix {
+                position: Position { index, term: 1 },
+                fingerprint: [index as u8; 32],
+            };
+            db.record_history(&prefix, ts(at), &vec![]).unwrap();
+            db.refresh_history().unwrap();
+            assert_eq!(db.history_mark(), (ts(at), index));
+        };
+        mark(1, 10);
+        mark(2, 20);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert_eq!(low(), None);
+        assert!(matches!(
+            db.snapshot_get(1, &[1], ts(10)),
+            Err(Error::SnapshotTooOld { .. })
+        ));
+        assert!(db.flush_history().is_err());
+        db.refresh_history().unwrap();
+        assert_eq!(low(), None);
+
+        // A new mark races ahead of the previous drain. Background edits
+        // may use 20 while 30 is still only in the journal and memtables.
+        db.flush_local(false).unwrap();
+        mark(3, 30);
+        assert_eq!(low(), native_low(ts(20)));
+        db.flush_history().unwrap();
+        assert_eq!(low(), native_low(ts(30)));
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
     fn logged_cutoff_protects_reads_and_admission_before_manifest_edits() {
         let root = tempfile::tempdir().unwrap();
         let open = || Database::open_distributed(root.path().join("db"), 7, true).unwrap();

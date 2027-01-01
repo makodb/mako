@@ -347,8 +347,7 @@ impl RocksBlobs {
 
     /// Flush all user and metadata families, waiting for their SST files.
     pub fn flush(&self) -> Result<(), BlobError> {
-        let _journal = self.before_flush()?;
-        let result = self.flush_families();
+        let result = self.flushed().map(drop);
         #[cfg(feature = "s3-sim")]
         if let Some(lease) = &self.cloud {
             return result.inspect_err(|_| lease.fence());
@@ -358,6 +357,9 @@ impl RocksBlobs {
 
     fn flush_families(&self) -> Result<(), BlobError> {
         let mut options = FlushOptions::default();
+        // The default probes every family for a predicted stall, even
+        // empty ones. Wait for our SSTs, leaving backpressure to Write.
+        options.set_allow_write_stall(true);
         options.set_wait(true);
         let names = self
             .families
@@ -400,7 +402,17 @@ impl RocksBlobs {
 
     /// Create a consistent native checkpoint at a nonexistent destination.
     pub fn checkpoint(&self, destination: &Path) -> Result<(), BlobError> {
-        let _journal = self.before_flush()?;
+        if self.local.is_some() {
+            // Keep writes excluded from our synchronous atomic flush
+            // through capture. Skip Checkpoint's second, default-options
+            // flush, which can wait for compaction even on empty buffers.
+            let _journal = self.flushed()?;
+            return rocksdb::checkpoint::Checkpoint::new(&self.db)
+                .and_then(|checkpoint| {
+                    checkpoint.create_checkpoint_with_log_size(destination, u64::MAX)
+                })
+                .map_err(error);
+        }
         #[cfg(feature = "s3-sim")]
         if let Some(lease) = &self.cloud {
             return mako_rocksdb_cloud::checkpoint_rows(&self.db, destination, &lease.metadata)
@@ -625,10 +637,12 @@ impl Snapshot {
     ) -> Result<(), BlobError> {
         if start < end {
             let owner = self.lease.borrow_owner();
-            let _journal = owner.before_flush()?;
+            let _manual = owner.before_compaction()?;
+            let mut options = rocksdb::CompactOptions::default();
+            options.set_allow_write_stall(true);
             owner
                 .db
-                .compact_range_cf(&owner.family(family)?, Some(start), Some(end));
+                .compact_range_cf_opt(&owner.family(family)?, Some(start), Some(end), &options);
         }
         Ok(())
     }
