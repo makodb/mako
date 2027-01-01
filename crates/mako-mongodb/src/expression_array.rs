@@ -111,9 +111,8 @@ impl Function {
                 let operator = if first { "$first" } else { "$last" };
                 let values = array(value.as_ref())
                     .ok_or_else(|| invalid_array(operator, false, value.as_ref()))?;
-                // selection.empty requires a present result even on an empty array.
                 let selected = if first { values.first() } else { values.last() };
-                Ok(Some(selected.cloned().unwrap_or_else(Value::null)))
+                Ok(selected.cloned())
             }
             Self::Size(operand) => {
                 let value = operand.eval(root, None)?;
@@ -202,16 +201,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn empty_array_end_expressions_return_null_and_offsets_remain_missing() {
+    fn array_ends_omit_empty_results_and_preserve_nullish_operands() {
+        // selection.empty / selection.absent. No element means missing.
+        // A null or absent operand and a selected null element return null.
         let root = Value::object(Vec::new());
         let scope = Scope::new(&root);
         let empty = || Expression::Constant(Value::array(Vec::new()));
-        for edge in [
-            Function::First(Box::new(empty())),
-            Function::Last(Box::new(empty())),
-        ] {
-            let value = edge.evaluate(&scope).unwrap().expect("selection.empty");
-            assert_eq!(value.scalar(), Some(&Bson::Null));
+        for (edge, expected) in [(Function::First as fn(_) -> _, 18), (Function::Last, 63)] {
+            let evaluate = |operand| edge(Box::new(operand)).evaluate(&scope).unwrap();
+            assert!(evaluate(empty()).is_none());
+            for input in [
+                Expression::Constant(Value::null()),
+                Expression::field(vec!["absent".into()]),
+                Expression::Constant(Value::array(vec![Value::null()])),
+            ] {
+                assert_eq!(evaluate(input).unwrap().scalar(), Some(&Bson::Null));
+            }
+            let pair = Value::array(vec![Value::int32(18), Value::int32(63)]);
+            assert_eq!(
+                evaluate(Expression::Constant(pair)).unwrap().scalar(),
+                Some(&Bson::Int32(expected))
+            );
         }
         for index in [0, -1] {
             let offset = Expression::Constant(Value::from_bson(Bson::Int32(index)).unwrap());

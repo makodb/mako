@@ -10,7 +10,6 @@ use bson::Bson;
 enum Operator {
     BytesLength,
     CodePointLength,
-    LegacySubstring,
     BytesSubstring,
     CodePointSubstring,
     BytesIndex,
@@ -30,7 +29,7 @@ impl Function {
         match self.operator {
             Operator::BytesLength => "$strLenBytes",
             Operator::CodePointLength => "$strLenCP",
-            Operator::LegacySubstring | Operator::BytesSubstring => "$substrBytes",
+            Operator::BytesSubstring => "$substrBytes",
             Operator::CodePointSubstring => "$substrCP",
             Operator::BytesIndex => "$indexOfBytes",
             Operator::CodePointIndex => "$indexOfCP",
@@ -41,8 +40,7 @@ impl Function {
         let operator = match name {
             "$strLenBytes" => Operator::BytesLength,
             "$strLenCP" => Operator::CodePointLength,
-            "$substr" => Operator::LegacySubstring,
-            "$substrBytes" => Operator::BytesSubstring,
+            "$substr" | "$substrBytes" => Operator::BytesSubstring,
             "$substrCP" => Operator::CodePointSubstring,
             "$indexOfBytes" => Operator::BytesIndex,
             "$indexOfCP" => Operator::CodePointIndex,
@@ -57,9 +55,7 @@ impl Function {
         .collect::<Result<Vec<_>>>()?;
         let arity = match operator {
             Operator::BytesLength | Operator::CodePointLength => 1..=1,
-            Operator::LegacySubstring | Operator::BytesSubstring | Operator::CodePointSubstring => {
-                3..=3
-            }
+            Operator::BytesSubstring | Operator::CodePointSubstring => 3..=3,
             _ => 2..=4,
         };
         if !arity.contains(&operands.len()) {
@@ -76,10 +72,7 @@ impl Function {
     pub fn requires_classic(&self) -> bool {
         matches!(
             self.operator,
-            Operator::CodePointLength
-                | Operator::LegacySubstring
-                | Operator::BytesSubstring
-                | Operator::CodePointSubstring
+            Operator::CodePointLength | Operator::BytesSubstring | Operator::CodePointSubstring
         )
     }
 
@@ -142,9 +135,7 @@ impl Function {
                     i32::try_from(length).map_err(|_| error(code))?,
                 ))
             }
-            Operator::LegacySubstring | Operator::BytesSubstring | Operator::CodePointSubstring => {
-                self.substring(root)
-            }
+            Operator::BytesSubstring | Operator::CodePointSubstring => self.substring(root),
             _ => self.index(root),
         }
     }
@@ -153,25 +144,23 @@ impl Function {
         let input = self.operands[0].eval(root, None)?;
         let start = self.operands[1].eval(root, None)?;
         let length = self.operands[2].eval(root, None)?;
-        let text = match input.as_ref().filter(|v| !v.is_nullish()) {
-            None => &[][..],
-            Some(v) => v.scalar().and_then(Bson::as_string_bytes).ok_or_else(|| {
-                Error::new(
-                    14,
-                    "TypeMismatch",
-                    format!("{} requires a string input", self.name()),
-                )
-            })?,
+        // Both substring operators use classic scalar rendering. Borrow
+        // existing BSON strings, including those containing non-UTF-8 bytes.
+        let rendered;
+        let text = if let Some(bytes) = input
+            .as_ref()
+            .and_then(Value::scalar)
+            .and_then(Bson::as_string_bytes)
+        {
+            bytes
+        } else {
+            rendered = string_format::coerce(input.as_ref(), true)?;
+            rendered.as_bytes()
         };
         let (start, end) = if self.operator != Operator::CodePointSubstring {
             let start = numeric(start.as_ref(), 16034)?;
             let length = numeric(length.as_ref(), 16035)?;
             let start = coerce_long(start)?;
-            // Only the deprecated ASCII spelling defines this negative
-            // start case. Explain serializes both spellings as $substrBytes.
-            if self.operator == Operator::LegacySubstring && start < 0 && text.is_ascii() {
-                return Value::from_bson(Bson::String(String::new()));
-            }
             let start = usize::try_from(start).map_err(|_| error(50752))?;
             let length = coerce_long(length)?;
             let length = if length < 0 {
@@ -486,7 +475,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn substring_positions_keep_legacy_ascii_and_typed_utf8_distinct() -> Result<()> {
+    fn substring_alias_uses_byte_positions_and_both_units_coerce_scalars() -> Result<()> {
+        // text.legacy_start / text.invalid_start and text.substring_type /
+        // text.substring_coercion. The alias shares both UTF-8 byte boundaries.
         use bson::doc;
 
         let evaluate =
@@ -510,25 +501,59 @@ mod tests {
             let cut = |op: &str, text: &str, start, len| {
                 evaluate(op, Bson::from(text), start, len, constant)
             };
-            assert_eq!(cut("$substr", "parts", -1, 2)?, Bson::from(""));
-            assert_eq!(cut("$substr", "parts", 2, -1)?, Bson::from("rts"));
-            assert!(cut("$substrBytes", "parts", -1, 2).is_err());
-            assert_eq!(cut("$substrBytes", "a🚀z", 1, 4)?, Bson::from("🚀"));
-            assert_eq!(cut("$substrCP", "a🚀z", 1, 1)?, Bson::from("🚀"));
-            for i in 2..=4 {
-                assert!(cut("$substrBytes", "a🚀z", i, 0).is_err());
-                assert!(cut("$substrBytes", "a🚀z", 0, i).is_err());
+            for op in ["$substr", "$substrBytes"] {
+                assert_eq!(cut(op, "parts", -1, 2).unwrap_err().code, 50752);
+                assert_eq!(cut(op, "parts", 2, -1)?, Bson::from("rts"));
+                assert_eq!(cut(op, "a🚀z", 1, 4)?, Bson::from("🚀"));
+                for i in 2..=4 {
+                    assert_eq!(cut(op, "a🚀z", i, 0).unwrap_err().code, 28656);
+                    assert_eq!(cut(op, "a🚀z", 0, i).unwrap_err().code, 28657);
+                }
             }
-            for op in ["$substrCP", "$substrBytes"] {
+            assert_eq!(cut("$substrCP", "a🚀z", 1, 1)?, Bson::from("🚀"));
+            for op in ["$substrCP", "$substrBytes", "$substr"] {
                 assert_eq!(evaluate(op, Bson::Null, 0, 1, constant)?, Bson::from(""));
+                assert_eq!(
+                    evaluate(op, Bson::Int32(12), 0, 1, constant)?,
+                    Bson::from("1")
+                );
+                assert_eq!(
+                    evaluate(op, Bson::Int64(-48627), 1, 3, constant)?,
+                    Bson::from("486")
+                );
+                let date = bson::DateTime::from_millis(4567);
+                assert_eq!(
+                    evaluate(op, date.into(), 11, 13, constant)?,
+                    Bson::from("00:00:04.567Z")
+                );
                 for bad in [
-                    Bson::Int32(12),
                     Bson::Boolean(true),
                     Bson::Document(doc! {}),
                     Bson::Array(vec![]),
                 ] {
-                    assert_eq!(evaluate(op, bad, 0, 1, constant).unwrap_err().code, 14);
+                    assert_eq!(evaluate(op, bad, 0, 1, constant).unwrap_err().code, 16007);
                 }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn code_point_bounds_remain_integral_and_nonnegative_after_coercion() -> Result<()> {
+        // text.cp_bounds retains distinct start and count errors.
+        let row = Value::from_document(bson::doc! {"serial":73155})?;
+        for (bound, start_error, count_error) in [
+            (Bson::from("3"), 34450, 34452),
+            (Bson::Double(1.25), 34451, 34453),
+            (Bson::Int32(-2), 34455, 34454),
+        ] {
+            for (start, count, code) in [
+                (bound.clone(), Bson::Int32(2), start_error),
+                (Bson::Int32(0), bound, count_error),
+            ] {
+                let expr = bson::doc! {"$substrCP":["$serial",start,count]};
+                let parsed = Expression::parse(&expr.into(), &Context::default())?.optimize()?;
+                assert_eq!(parsed.evaluate(&row, None).err().unwrap().code, code);
             }
         }
         Ok(())

@@ -1,5 +1,5 @@
-//! Cluster parameters use ordinary config records. A primary changes
-//! one parameter per request. Normalize stored BSON on each read.
+//! Cluster parameters use ordinary config records. A standalone or replica
+//! primary changes one parameter per request. Normalize stored BSON on read.
 use crate::{
     administrative::Request,
     ddl_request::{missing, wrong_type, wrong_types},
@@ -89,7 +89,7 @@ pub(crate) const COMMANDS: &[(&str, &str)] = &[
         GET,
         "Get in-memory cluster parameter value(s) from this node",
     ),
-    (SET, "Set one cluster parameter on a replica set primary"),
+    (SET, "Set cluster parameter on replica set or node"),
 ];
 
 fn unknown(name: &[u8]) -> Error {
@@ -211,11 +211,15 @@ fn get(names: &[&str], mut read: impl FnMut(&str) -> Result<Option<Document>>) -
 }
 
 fn set(fields: &Fields<'_>, backend: Option<(&Store, &mut Worker)>) -> Result<Document> {
-    let [first] = fields.0.as_slice() else {
+    // The standalone command dispatches on the first BSON element. Keep
+    // replicated changes unambiguous before admitting a catalog write.
+    let node = backend.as_ref().and_then(|(store, _)| store.replica.get());
+    if node.is_some() && fields.0.len() != 1 {
         return Err(Error::bad_value(
             "setClusterParameter requires exactly one parameter",
         ));
-    };
+    }
+    let first = fields.0.first().ok_or_else(|| unknown(b""))?;
     let name = first
         .name
         .as_str()
@@ -233,16 +237,11 @@ fn set(fields: &Fields<'_>, backend: Option<(&Store, &mut Worker)>) -> Result<Do
     let (store, worker) = backend.ok_or_else(|| {
         Error::unsupported("setClusterParameter requires a configured server engine")
     })?;
-    let node = store.replica.get().ok_or_else(|| {
-        Error::new(
-            20,
-            "IllegalOperation",
-            "setClusterParameter requires a replica set primary",
-        )
-    })?;
     let id = Bson::String(name.into());
     store.transaction(worker, |tx| {
-        node.check_writable_term()?;
+        if let Some(node) = node {
+            node.check_writable_term()?;
+        }
         // Resolve the document generation from the read snapshot before
         // reserving the timestamp, which stages a write in this transaction.
         let previous = if let Some(old) = tx.get(DB, COLLECTION, &id)? {
@@ -250,7 +249,12 @@ fn set(fields: &Fields<'_>, backend: Option<(&Store, &mut Worker)>) -> Result<Do
         } else {
             None
         };
-        let mut record = doc! {"_id":id.clone(), TIME: tx.advance_replica_time()?};
+        let when = if node.is_some() {
+            tx.advance_replica_time()?
+        } else {
+            store.update_clock().timestamp()?
+        };
+        let mut record = doc! {"_id":id.clone(), TIME: when};
         for field in values.0 {
             record.insert(field.name, field.value.into_owned());
         }
@@ -371,17 +375,75 @@ mod tests {
     }
 
     #[test]
-    fn cluster_parameter_rejection_cannot_create_a_configuration_record() -> Result<()> {
+    fn standalone_cluster_parameters_update_and_reset_one_setting_at_a_time() -> Result<()> {
+        // cluster.standalone / cluster.local_set and cluster.single / cluster.one_effect.
+        // Read both settings after every write, including both compound input orders.
+        let store = Store::in_memory()?;
+        let mut worker = store.attach_worker()?;
+        let images = "changeStreamOptions";
+        let mut run = |name: &str, value: Bson| {
+            execute(
+                &doc! {name:value,"$db":"admin"},
+                None,
+                name,
+                "",
+                Some((&store, &mut worker)),
+            )
+        };
+        let read = || Bson::Array(vec![LIMIT.into(), images.into()]);
+        let settings = |ms: i64, seconds: Bson| {
+            vec![
+                Bson::Document(doc! {"_id":LIMIT,"readOperations":ms}),
+                Bson::Document(
+                    doc! {"_id":images,"preAndPostImages":{"expireAfterSeconds":seconds}},
+                ),
+            ]
+        };
+        let limit = |ms| doc! {"readOperations":ms};
+        let expiry = |seconds: Bson| doc! {"preAndPostImages":{"expireAfterSeconds":seconds}};
+        assert_eq!(
+            run(GET, read())?.get_array("clusterParameters").unwrap(),
+            &settings(0, "off".into())
+        );
+        for (changes, expected) in [
+            (doc! {LIMIT:limit(513)}, settings(513, "off".into())),
+            (
+                doc! {images:expiry(71.into())},
+                settings(513, 71_i64.into()),
+            ),
+            (
+                doc! {LIMIT:limit(627),images:expiry(83.into())},
+                settings(627, 71_i64.into()),
+            ),
+            (
+                doc! {images:expiry(91.into()),LIMIT:limit(752)},
+                settings(627, 91_i64.into()),
+            ),
+            (doc! {LIMIT:limit(0)}, settings(0, 91_i64.into())),
+            (
+                doc! {images:expiry("off".into())},
+                settings(0, "off".into()),
+            ),
+        ] {
+            assert_eq!(run(SET, changes.into())?.get_f64("ok"), Ok(1.0));
+            assert_eq!(
+                run(GET, read())?.get_array("clusterParameters").unwrap(),
+                &expected
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn rejected_cluster_parameters_never_apply_a_later_field() -> Result<()> {
+        // cluster.one_effect requires no catalog change on rejection.
         let store = Store::in_memory()?;
         let mut worker = store.attach_worker()?;
         for (changes, code) in [
-            (doc! {"defaultMaxTimeMS":{"readOperations":5000}}, 20),
+            (doc! {}, 4),
+            (doc! {"unknownSetting":{}, LIMIT:{"readOperations":319}}, 4),
             (
-                doc! {"changeStreamOptions":{"preAndPostImages":{"expireAfterSeconds":100}}},
-                20,
-            ),
-            (
-                doc! {"defaultMaxTimeMS":{"readOperations":5000},"changeStreamOptions":{"preAndPostImages":{"expireAfterSeconds":100}}},
+                doc! {LIMIT:{"readOperations":-13}, "changeStreams":{"expireAfterSeconds":245}},
                 2,
             ),
         ] {

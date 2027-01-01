@@ -11,18 +11,44 @@ fn execute(context: &mut Context, mut command: Document) -> Document {
 }
 
 #[test]
-fn profiler_note_requires_a_previous_filter_in_the_same_database() {
+fn profiler_note_covers_filter_changes_and_previous_settings_in_one_database() {
+    // profile.note / profile.note_change and profile.null_filter. The note
+    // covers installation and removal, while filter reports only prior state.
     let mut ctx = Context::new(Engine::new(Store::in_memory().unwrap())).unwrap();
-    let setup = execute(&mut ctx, doc! {"profile":1, "filter":{"op":"query"}});
+    let filter = doc! {"millis":{"$gt":37}};
+    let setup = execute(
+        &mut ctx,
+        doc! {"profile":1, "filter":&filter,"slowms":73,"sampleRate":0.25},
+    );
     let other = execute(&mut ctx, doc! {"profile":0, "$db":"neighbor"});
+    let rejected = ctx.execute(
+        &doc! {"profile":0,"filter":null,"slowms":15,"sampleRate":0.5,"$db":"events"},
+        1,
+    );
+    assert_eq!(rejected.get_i32("code"), Ok(2));
+    let query = execute(&mut ctx, doc! {"profile":-1});
+    assert_eq!(query.get_i32("was"), Ok(1));
+    assert_eq!(query.get_i32("slowms"), Ok(73));
+    assert_eq!(query.get_f64("sampleRate"), Ok(0.25));
     let clear = execute(&mut ctx, doc! {"profile":1, "filter":"unset"});
     let again = execute(&mut ctx, doc! {"profile":0, "filter":"unset"});
-    for reply in [setup, other, again] {
+    let clean = execute(&mut ctx, doc! {"profile":-1});
+    for reply in [other, clean] {
         assert!(!reply.contains_key("filter"));
         assert!(!reply.contains_key("note"));
     }
-    assert!(clear.get_document("filter").is_ok());
-    assert!(clear.get_str("note").is_ok_and(|value| !value.is_empty()));
+    for reply in [&setup, &again] {
+        assert!(!reply.contains_key("filter"));
+    }
+    for reply in [&query, &clear] {
+        assert_eq!(reply.get_document("filter"), Ok(&filter));
+    }
+    for reply in [setup, query, clear, again] {
+        let note = reply.get_str("note").unwrap();
+        for term in ["filter", "slowms", "sampleRate"] {
+            assert!(note.contains(term), "{note}");
+        }
+    }
 }
 
 fn history(context: &mut Context) -> Vec<Bson> {

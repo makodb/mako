@@ -1,22 +1,26 @@
-//! Literal string replacement and first-match BSON regex replacement.
-use super::{regex, Context, Expression, Scope};
+//! Literal string replacement with executor-specific type errors.
+use super::{Context, Expression, Scope};
 use crate::{
     error::{Error, Result},
     expression_value::Value,
 };
 use bson::Bson;
-use pcre2::bytes::Regex;
 
 enum Argument<'a> {
     Null,
     Text(&'a [u8]),
-    Pattern(&'a [u8], &'a [u8]),
+}
+
+fn argument(value: &Value) -> Option<Argument<'_>> {
+    if value.is_nullish() {
+        return Some(Argument::Null);
+    }
+    value.scalar()?.as_string_bytes().map(Argument::Text)
 }
 
 #[derive(Clone)]
 pub(crate) struct Function {
     all: bool,
-    constant: Option<Regex>,
     pub operands: Vec<Expression>,
     pub classic: bool,
     pub group_key: bool,
@@ -38,7 +42,6 @@ impl Function {
         }
         Ok(Self {
             all: name == "$replaceAll",
-            constant: None,
             operands: vec![
                 input.ok_or_else(|| error(51749))?,
                 find.ok_or_else(|| error(51748))?,
@@ -62,32 +65,13 @@ impl Function {
     }
 
     pub fn optimize(mut self, classic: &mut bool) -> Result<Self> {
+        // Optimize children without folding the replacement itself.
         self.operands = self
             .operands
             .into_iter()
             .map(|operand| operand.optimize_tracking(classic))
             .collect::<Result<_>>()?;
-        // The classic replacement expression optimizes its children without
-        // folding itself, even when every argument is constant.
-        if let Expression::Constant(value) = &self.operands[1] {
-            if let Some(Argument::Pattern(pattern, flags)) = self.argument(1, value) {
-                self.constant = Some(regex::replacement_pattern(pattern, flags)?);
-            }
-        }
         Ok(self)
-    }
-
-    fn argument<'a>(&self, index: usize, value: &'a Value) -> Option<Argument<'a>> {
-        if value.is_nullish() {
-            return Some(Argument::Null);
-        }
-        let scalar = value.scalar()?;
-        if index == 1 && !self.all {
-            if let Some((pattern, flags)) = crate::legacy_value::regex(scalar) {
-                return Some(Argument::Pattern(pattern, flags));
-            }
-        }
-        scalar.as_string_bytes().map(Argument::Text)
     }
 
     pub fn evaluate(&self, root: &Scope<'_>) -> Result<Value> {
@@ -96,8 +80,8 @@ impl Function {
             // A known type failure makes later bindings unused. Group-key
             // rewriting and nested null simplification remove those bindings;
             // preceding dynamic operands still evaluate before the failure.
-            if let Some(index) = self.operands.iter().enumerate().position(|(index, operand)| {
-                matches!(operand, Expression::Constant(value) if self.argument(index, value).is_none())
+            if let Some(index) = self.operands.iter().position(|operand| {
+                matches!(operand, Expression::Constant(value) if argument(value).is_none())
             }) {
                 for operand in &self.operands[..index] {
                     operand.eval(root, None)?;
@@ -110,11 +94,11 @@ impl Function {
             .iter()
             .map(|operand| operand.eval(root, None))
             .collect::<Result<Vec<_>>>()?;
-        let argument = |index: usize| {
+        let checked = |index: usize| {
             let Some(value) = &values[index] else {
                 return Ok(Argument::Null);
             };
-            self.argument(index, value).ok_or_else(|| {
+            argument(value).ok_or_else(|| {
                 error(if self.classic || self.all {
                     51746 - index as i32
                 } else {
@@ -122,29 +106,15 @@ impl Function {
                 })
             })
         };
-        let (Argument::Text(input), find, Argument::Text(replacement)) =
-            (argument(0)?, argument(1)?, argument(2)?)
+        let (Argument::Text(input), Argument::Text(find), Argument::Text(replacement)) =
+            (checked(0)?, checked(1)?, checked(2)?)
         else {
             return Ok(Value::null());
         };
-        let span = match find {
-            Argument::Null => return Ok(Value::null()),
-            Argument::Text(find) if self.all => return replace_all(input, find, replacement),
-            Argument::Text(find) => {
-                super::string_format::find_bytes(input, find).map(|start| start..start + find.len())
-            }
-            Argument::Pattern(pattern, flags) => {
-                let dynamic;
-                let compiled = if let Some(compiled) = &self.constant {
-                    compiled
-                } else {
-                    dynamic = regex::replacement_pattern(pattern, flags)?;
-                    &dynamic
-                };
-                regex::replacement_span(compiled, input)?
-            }
-        };
-        let Some(span) = span else {
+        if self.all {
+            return replace_all(input, find, replacement);
+        }
+        let Some(start) = super::string_format::find_bytes(input, find) else {
             if self.classic && input.len() >= crate::MAX_BSON_BYTES {
                 return Err(error(16493));
             }
@@ -152,7 +122,7 @@ impl Function {
         };
         let length = input
             .len()
-            .saturating_sub(span.len())
+            .saturating_sub(find.len())
             .saturating_add(replacement.len());
         if length > 125 * 1024 * 1024 {
             return Err(error(13548));
@@ -161,9 +131,9 @@ impl Function {
             return Err(error(16493));
         }
         let mut text = Vec::with_capacity(length);
-        text.extend_from_slice(&input[..span.start]);
+        text.extend_from_slice(&input[..start]);
         text.extend_from_slice(replacement);
-        text.extend_from_slice(&input[span.end..]);
+        text.extend_from_slice(&input[start + find.len()..]);
         Value::from_bson(Bson::from_string_bytes(text))
     }
 
@@ -185,11 +155,11 @@ impl Function {
         // becomes constant. Classic child-only optimization still retains the
         // replacement expression and its deferred evaluation.
         let mut null = false;
-        for (index, operand) in self.operands.iter().enumerate() {
+        for operand in &self.operands {
             if super::strings::known_null(operand) {
                 null = true;
             } else if !matches!(operand, Expression::Constant(value)
-                if self.argument(index, value).is_some())
+                if argument(value).is_some())
             {
                 return false;
             }
@@ -269,52 +239,57 @@ mod tests {
     use super::*;
 
     #[test]
-    fn replacement_uses_first_regex_span_in_constant_and_dynamic_forms() -> Result<()> {
+    fn replacement_rejects_literal_and_dynamic_regex_find_operands() -> Result<()> {
+        // text.replace_pattern / text.string_find and text.replace_all_pattern.
+        // Regex values fail find type checking, even when input is null.
         use bson::doc;
 
-        let pattern = |word: &str| {
-            Bson::RegularExpression(bson::Regex {
-                pattern: format!(r"\b{word}\b"),
+        for pattern in [r"\bblue\b", "["] {
+            let regex = Bson::RegularExpression(bson::Regex {
+                pattern: pattern.into(),
                 options: String::new(),
-            })
-        };
-        for dynamic in [false, true] {
-            let find = if dynamic {
-                Bson::from("$p")
-            } else {
-                pattern("blue")
-            };
-            let args = Bson::Document(doc! {"input": "$s", "find": find, "replacement": "navy"});
-            for classic in [false, true] {
-                let mut mode = classic;
-                let mut one = Function::parse("$replaceOne", &args, &Context::default())?
-                    .optimize(&mut mode)?;
-                one.classic = classic;
-                one.group_key = true;
-                assert_eq!(one.constant.is_some(), !dynamic);
-                let evaluate = |s: Bson, word: &str| -> Result<Bson> {
-                    let row = Value::from_document(doc! {"s": s, "p": pattern(word)})?;
-                    one.evaluate(&Scope::new(&row))?.materialize(4096)
-                };
-                assert_eq!(
-                    evaluate("blueberry blue blue".into(), "blue")?,
-                    Bson::from("blueberry navy blue")
-                );
-                assert_eq!(
-                    evaluate("Blue and green".into(), "blue")?,
-                    Bson::from("Blue and green")
-                );
-                assert_eq!(evaluate(Bson::Null, "blue")?, Bson::Null);
-                if dynamic {
-                    assert_eq!(
-                        evaluate("green blue".into(), "green")?,
-                        Bson::from("navy blue")
-                    );
+            });
+            for find in [regex.clone(), Bson::from("$p")] {
+                for (op, classic, code) in [
+                    ("$replaceOne", true, 51745),
+                    ("$replaceOne", false, 7158302),
+                    ("$replaceAll", true, 51745),
+                ] {
+                    let expr = doc! {op:{"input":"$s", "find":&find, "replacement":"navy"}};
+                    let mut mode = classic;
+                    let mut expr = Expression::parse(&expr.into(), &Context::default())?
+                        .optimize_for_group(&mut mode)?;
+                    assert_eq!(mode, classic);
+                    expr.configure_group_execution(mode);
+                    expr.configure_group_key();
+                    for input in [
+                        Bson::from("blueberry blue blue"),
+                        Bson::from("green"),
+                        Bson::Null,
+                    ] {
+                        let row = Value::from_document(doc! {"s":input,"p":&regex})?;
+                        assert_eq!(expr.evaluate(&row, None).err().unwrap().code, code);
+                    }
                 }
             }
-            let all = Function::parse("$replaceAll", &args, &Context::default())?;
-            let row = Value::from_document(doc! {"s": "blue", "p": pattern("blue")})?;
-            assert!(all.evaluate(&Scope::new(&row)).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn string_replacements_treat_pattern_characters_as_literal_bytes() -> Result<()> {
+        use bson::doc;
+        let row = Value::from_document(doc! {"title":"Ink! Ink. Ink. ink."})?;
+        for (op, expected) in [
+            ("$replaceOne", "Ink! Pen Ink. ink."),
+            ("$replaceAll", "Ink! Pen Pen ink."),
+        ] {
+            let expr = doc! {op:{"input":"$title","find":"Ink.","replacement":"Pen"}};
+            let parsed = Expression::parse(&expr.into(), &Context::default())?.optimize()?;
+            assert_eq!(
+                parsed.evaluate(&row, None)?.unwrap().scalar(),
+                Some(&Bson::from(expected))
+            );
         }
         Ok(())
     }

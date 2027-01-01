@@ -121,8 +121,9 @@ pub(crate) fn execute(
         if truncate {
             crate::operation::truncate(&mut row)?;
         }
-        // $all overrides output predicates, never registry ownership checks.
-        if all || filter.matches(&crate::expression_value::Value::from_document(row.clone())?)? {
+        // $all expands the visible inventory to idle and system operations.
+        // The same predicates apply to every row in that inventory.
+        if filter.matches(&crate::expression_value::Value::from_document(row.clone())?)? {
             rows.push(row);
         }
     }
@@ -145,15 +146,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_overrides_current_op_output_predicates() {
+    fn all_expands_current_op_inventory_before_filtering() {
+        // backup.all / backup.all_filtered. Bracket the filters with
+        // unfiltered controls so an empty inventory cannot mask a failure.
         let registry = crate::operation::Registry::new("localhost".into());
         let active = registry.connect(1, None).unwrap();
         let _idle = registry.connect(2, None).unwrap();
-        for (all, count) in [(false, 0), (true, 2)] {
-            let cmd = doc! {"currentOp": 1, "ns": "absent.unused", "$all": all, "$db": "admin"};
+        let inspect = |all: bool, filter: Document| {
+            let mut cmd = doc! {"currentOp":1,"$all":all,"$db":"admin"};
+            cmd.extend(filter);
             let _scope = active.begin(&cmd).unwrap();
             let reply = execute(&cmd, None, false, "currentOp", false).unwrap();
-            assert_eq!(reply.get_array("inprog").unwrap().len(), count);
+            reply
+                .get_array("inprog")
+                .unwrap()
+                .iter()
+                .map(|row| row.as_document().unwrap().get_i32("connectionId").unwrap())
+                .collect::<Vec<_>>()
+        };
+        for all in [false, true] {
+            let expected = if all { vec![1, 2] } else { vec![1] };
+            assert_eq!(inspect(all, doc! {}), expected);
+            for own in [false, true] {
+                assert!(inspect(all, doc! {"$ownOps":own,"ns":"absent.unused"}).is_empty());
+                assert!(inspect(all, doc! {"$ownOps":own,"op":"insert"}).is_empty());
+                assert_eq!(inspect(all, doc! {"$ownOps":own,"op":"command"}), [1]);
+            }
+            assert_eq!(inspect(all, doc! {"active":false}), &expected[1..]);
+            assert_eq!(inspect(all, doc! {}), expected);
         }
     }
 

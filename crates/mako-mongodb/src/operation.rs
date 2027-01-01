@@ -195,11 +195,12 @@ impl Registry {
     pub fn interrupt(&self, id: u32) -> Result<()> {
         let state = self.state.lock().map_err(|_| poisoned())?;
         for client in state.connections.values() {
-            if let Some(operation) = client
-                .operation
-                .as_ref()
-                .filter(|operation| operation.id == id)
-            {
+            // Resolve the id and its owner together under the registry lock.
+            // An operation outside the caller's inventory behaves like an absent id.
+            if let Some(operation) = client.operation.as_ref().filter(|operation| {
+                operation.id == id
+                    && crate::authorization::access::may_observe(client.owner.as_ref(), true)
+            }) {
                 crate::session_cache::mark_interrupted(&operation.interrupted, 11601);
             }
         }

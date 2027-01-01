@@ -184,6 +184,24 @@ fn cluster_read_limit_restores_and_rejects_partial_changes() {
 }
 
 #[test]
+fn cluster_parameter_updates_stop_after_stepdown() {
+    // cluster.set requires a writable primary on a replicated deployment.
+    let store = Store::in_memory().unwrap();
+    let mut ctx = Context::new(primary(store.clone())).unwrap();
+    let set = |ms: i32| doc! {"setClusterParameter":{"defaultMaxTimeMS":{"readOperations":ms}},"$db":"admin"};
+    run(&mut ctx, set(314));
+    run(&mut ctx, doc! {"replSetStepDown":60,"force":true});
+    let node = store.replica.get().unwrap();
+    let previous = node.last();
+    assert_eq!(ctx.execute(&set(617), 1).get_i32("code"), Ok(10107));
+    assert_eq!(node.last(), previous);
+    assert_eq!(
+        node.read_limit.budget("find", &doc! {}),
+        Some(Duration::from_millis(314))
+    );
+}
+
+#[test]
 fn cluster_parameter_time_matches_commit_on_repeated_updates() {
     let store = Store::in_memory().unwrap();
     let mut ctx = Context::new(open(store.clone(), 27018).unwrap()).unwrap();

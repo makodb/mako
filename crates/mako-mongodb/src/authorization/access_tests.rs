@@ -169,6 +169,57 @@ fn operation_scope_binds_uids_and_cursor_owners_and_restores_prior_identity() {
 }
 
 #[test]
+fn expanded_operation_filters_and_interrupts_respect_owner_visibility() -> Result<()> {
+    // client.operation_own / client.operation_all. A filter can narrow the
+    // caller's inventory, but it cannot reveal another principal's work.
+    use crate::operation;
+    use std::sync::atomic::Ordering;
+    let registry = operation::Registry::new("local".into());
+    let writer = registry.connect(41, None)?;
+    let observer = registry.connect(82, None)?;
+    let active = writer.begin(&doc! {"insert":"stations","$db":"weather"})?;
+    operation::set_owner(actor("writer", &[]).owner);
+    let token = operation::current_token().unwrap();
+    let run = |role: &str, cmd: Document| {
+        let name = cmd.keys().next().unwrap().as_str().unwrap();
+        let _request = observer.begin(&cmd)?;
+        let _auth = actor("observer", &[Name::new("admin", role)]).enter(&cmd, name, None)?;
+        operation::set_owner(owner());
+        crate::operation_command::execute(&cmd, None, false, name, false)
+    };
+    let inspect = |all: bool, own: bool, filter: Document| -> Result<Vec<Bson>> {
+        let mut cmd = doc! {"currentOp":1,"$db":"admin","$all":all,"$ownOps":own};
+        cmd.extend(filter);
+        Ok(run("clusterMonitor", cmd)?
+            .get_array("inprog")
+            .unwrap()
+            .clone())
+    };
+    let other = doc! {"ns":"weather.stations"};
+    assert!(inspect(true, true, other.clone())?.is_empty());
+    let visible = inspect(true, false, other)?;
+    assert_eq!(visible.len(), 1);
+    let id = visible[0].as_document().unwrap().get_i32("opid").unwrap();
+    let kill = doc! {"killOp":1,"op":id,"$db":"admin"};
+    assert_eq!(run("clusterMonitor", kill.clone()).unwrap_err().code, 13);
+    run("hostManager", kill.clone())?;
+    assert_eq!(token.load(Ordering::Acquire), 0);
+    run("clusterAdmin", kill)?;
+    assert_eq!(token.load(Ordering::Acquire), 11601);
+    drop(active);
+    let idle = doc! {"active":false};
+    assert!(inspect(false, false, idle.clone())?.is_empty());
+    assert!(inspect(true, true, idle.clone())?.is_empty());
+    let visible = inspect(true, false, idle)?;
+    assert_eq!(visible.len(), 1);
+    assert_eq!(
+        visible[0].as_document().unwrap().get_i32("connectionId"),
+        Ok(41)
+    );
+    Ok(())
+}
+
+#[test]
 fn stale_localhost_exception_is_rechecked_in_the_write_transaction() {
     let store = Store::in_memory().unwrap();
     let mut worker = store.attach_worker().unwrap();

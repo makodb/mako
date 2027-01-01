@@ -45,17 +45,6 @@ struct Started {
     builds: Vec<Build>,
 }
 
-// createIndexes reports logical definitions (clustered.count). The
-// clustered key of a user collection has no separate storage tree.
-// Bucket and pre-image keys do not belong to the public index list.
-fn build_index_count(metadata: &Collection, name: &str) -> usize {
-    let public_key = metadata.clustered()
-        && !metadata.options.contains_key("timeseries")
-        && name != "system.preimages"
-        && !metadata.idless(name);
-    metadata.index_count(name) + usize::from(public_key)
-}
-
 enum Batch {
     More,
     AwaitVotes(Bson),
@@ -651,9 +640,11 @@ impl DocumentTransaction<'_> {
             information.extend(metadata.indexes.iter().map(Index::information));
         }
         let before = existing.len();
+        // createIndexes counts physical indexes. The clustered key still
+        // participates in name and signature checks and catalog listings.
         let reported_before = metadata
             .as_ref()
-            .map_or(1, |meta| build_index_count(meta, collection));
+            .map_or(1, |meta| meta.index_count(collection));
         // Slot zero participates in position arithmetic even when the
         // key consumes no separate secondary index slot.
         let clustered = usize::from(metadata.as_ref().is_some_and(Collection::clustered));
@@ -934,7 +925,7 @@ impl DocumentTransaction<'_> {
             .iter()
             .all(|position| metadata.indexes[*position].build.is_none())
         {
-            return Ok(Batch::Published(build_index_count(&metadata, collection)));
+            return Ok(Batch::Published(metadata.index_count(collection)));
         }
         let progress = metadata.indexes[positions[0]]
             .build
@@ -1013,7 +1004,7 @@ impl DocumentTransaction<'_> {
                         database.into(),
                         collection.into(),
                     ));
-                return Ok(Batch::Published(build_index_count(&metadata, collection)));
+                return Ok(Batch::Published(metadata.index_count(collection)));
             };
             let document = decode_document(value)?;
             let mut locator = self.record_locator(&record, true)?.unwrap();
@@ -1134,7 +1125,9 @@ mod tests {
     }
 
     #[test]
-    fn clustered_build_counts_logical_keys_on_empty_and_populated_collections() {
+    fn clustered_build_counts_physical_indexes_and_lists_the_clustered_key() {
+        // clustered.count / clustered.physical distinguish a separate index
+        // build from the clustered key listed by listIndexes and collStats.
         use crate::document::{Context, Engine};
         let directory = tempfile::tempdir().unwrap();
         let store = Store::open(directory.path()).unwrap();
@@ -1153,13 +1146,31 @@ mod tests {
             if name == "populated" {
                 run(doc! {"insert":name,"documents":[{"_id":2,"n":3},{"_id":1,"n":2}]});
             }
-            for before in [1, 2] {
+            for before in [0, 1] {
                 let reply = run(doc! {
                     "createIndexes":name, "indexes":[{"key":{"n":-1},"name":"by_n"}],
                 });
                 assert_eq!(reply.get_i32("numIndexesBefore"), Ok(before));
-                assert_eq!(reply.get_i32("numIndexesAfter"), Ok(2));
+                assert_eq!(reply.get_i32("numIndexesAfter"), Ok(1));
+                let list = run(doc! {"listIndexes":name});
+                let indexes = list
+                    .get_document("cursor")
+                    .unwrap()
+                    .get_array("firstBatch")
+                    .unwrap();
+                assert_eq!(indexes.len(), 2);
+                assert_eq!(
+                    indexes[0].as_document().unwrap().get_str("name"),
+                    Ok("primary")
+                );
+                assert_eq!(
+                    indexes[1].as_document().unwrap().get_str("name"),
+                    Ok("by_n")
+                );
+                assert_eq!(run(doc! {"collStats":name}).get_i32("nindexes"), Ok(2));
             }
+            run(doc! {"dropIndexes":name,"index":"by_n"});
+            assert_eq!(run(doc! {"collStats":name}).get_i32("nindexes"), Ok(1));
         }
     }
 
