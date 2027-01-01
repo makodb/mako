@@ -1,5 +1,5 @@
 //! Exercise the same database options on creation, WAL recovery and SST writes.
-use super::{data, log, Directory, Options, DB};
+use super::{data, live, log, wal_sizes, Directory, Options, DB};
 use std::{
     fs::{self, File},
     io::{self, Write},
@@ -109,17 +109,15 @@ fn small_ssts_and_wals_do_not_reserve_space_on_btrfs() {
         let dirs = [data(&root.0), log(&root.0).join("base")];
         let open = || DB::open_cf(&options, &dirs[0], ["default", "other"]).unwrap();
         let db = open();
+        // Finish retiring the bootstrap WAL before testing ordinary writes.
+        live::baseline(&[&db], || wal_sizes(&dirs[0]));
         db.put(b"k", b"first").unwrap();
         db.put_cf(db.cf_handle("other").unwrap(), b"k", b"second")
             .unwrap();
         // Ordinary embedded batches leave only the journal WAL. Keep the
         // live and closed WAL allocation checks for both policies.
         let no_row_wal = || {
-            assert!(fs::read_dir(&dirs[0])
-                .unwrap()
-                .map(|entry| entry.unwrap().path())
-                .filter(|p| p.extension().is_some_and(|ext| ext == "log"))
-                .all(|p| p.metadata().unwrap().len() == 0));
+            assert!(wal_sizes(&dirs[0]).unwrap().values().all(|&len| len == 0));
         };
         no_row_wal();
         if btrfs {

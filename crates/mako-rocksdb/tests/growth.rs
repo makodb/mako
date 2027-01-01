@@ -2466,6 +2466,9 @@ fn long_direct_log_checkpoints_before_adding_the_first_learner() {
     let path = root.path(1);
     let before = {
         let db = DB::open(&founder_options(&peer(1)), &path).unwrap();
+        // The first add must be the next entry after the sampled head.
+        db.set_history_window(mako_rocksdb::HistoryWindow::KeepAll)
+            .unwrap();
         db.set_checkpoint_bytes(900 << 20).unwrap();
         // Cross the independent bound on dense handoff materialization.
         for n in 0..17u8 {

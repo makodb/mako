@@ -1,6 +1,8 @@
 //! Mako book, "Rust RocksDB compatibility" and "Native RocksDB directories and adoption".
 #![cfg(feature = "rocksdb-engine")]
 
+#[path = "support/live.rs"]
+mod live;
 mod model;
 
 use mako_rocksdb::{
@@ -10,7 +12,7 @@ use mako_rocksdb::{
 use model::{Rng, Rows};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    env, fs,
+    env, fs, io,
     os::unix::{fs::MetadataExt, process::ExitStatusExt},
     path::{Path, PathBuf},
     process::Command,
@@ -37,44 +39,43 @@ enum Entry {
 
 // Include hidden files, working generations, journal and checkpoints. Do not
 // follow the public symlink. Reading files can itself change access times.
-fn tree(root: &Path) -> BTreeMap<PathBuf, Entry> {
+fn tree(root: &Path) -> io::Result<BTreeMap<PathBuf, Entry>> {
     let mut result = BTreeMap::new();
     let mut todo = vec![root.to_owned()];
     while let Some(dir) = todo.pop() {
-        for item in fs::read_dir(dir).unwrap() {
-            let path = item.unwrap().path();
-            let meta = path.symlink_metadata().unwrap();
+        for item in fs::read_dir(dir)? {
+            let path = item?.path();
+            let meta = path.symlink_metadata()?;
             let entry = if meta.is_symlink() {
-                Entry::Link(meta.ino(), fs::read_link(&path).unwrap())
+                Entry::Link(meta.ino(), fs::read_link(&path)?)
             } else if meta.is_dir() {
                 todo.push(path.clone());
                 Entry::Directory
             } else {
-                Entry::File(
-                    meta.ino(),
-                    meta.mode(),
-                    meta.modified().unwrap(),
-                    fs::read(&path).unwrap(),
-                )
+                Entry::File(meta.ino(), meta.mode(), meta.modified()?, fs::read(&path)?)
             };
             result.insert(path.strip_prefix(root).unwrap().to_owned(), entry);
         }
     }
-    result
+    Ok(result)
 }
 
 fn refused(
     root: &Path,
+    live: Option<&DB>,
     case: &str,
     open: impl FnOnce() -> mako_rocksdb::Result<DB>,
     differences: &mut Vec<String>,
 ) {
-    let before = tree(root);
+    let before = match live {
+        Some(db) => live::baseline(&[db], || tree(root)),
+        None => tree(root).unwrap(),
+    };
     match open() {
         Ok(_) => panic!("unexpectedly opened {case}"),
         Err(e) => eprintln!("{case}: {e:?}"),
     }
-    let after = tree(root);
+    let after = tree(root).unwrap();
     let changed: BTreeSet<_> = before
         .keys()
         .chain(after.keys())
@@ -120,6 +121,7 @@ fn starts(root: &Path, rng: &mut Rng, differences: &mut Vec<String>) {
     let path = original.join("data");
     refused(
         root,
+        None,
         "missing without create",
         || DB::open_cf(&options(false), &path, TABLES),
         differences,
@@ -137,6 +139,7 @@ fn starts(root: &Path, rng: &mut Rng, differences: &mut Vec<String>) {
     let group = db.replica_status().unwrap().group_id.unwrap();
     refused(
         root,
+        Some(&db),
         "second live handle",
         || DB::open_cf(&options(false), &path, TABLES),
         differences,
@@ -195,7 +198,13 @@ fn starts(root: &Path, rng: &mut Rng, differences: &mut Vec<String>) {
         ),
         ("other server", other, TABLES.to_vec()),
     ] {
-        refused(root, case, || DB::open_cf(&opts, &path, names), differences);
+        refused(
+            root,
+            None,
+            case,
+            || DB::open_cf(&opts, &path, names),
+            differences,
+        );
         verify(&path);
     }
 
@@ -204,6 +213,7 @@ fn starts(root: &Path, rng: &mut Rng, differences: &mut Vec<String>) {
     fs::rename(&journal, &saved).unwrap();
     refused(
         root,
+        None,
         "missing journal",
         || DB::open_cf(&options(true), &path, TABLES),
         differences,
@@ -215,7 +225,7 @@ fn starts(root: &Path, rng: &mut Rng, differences: &mut Vec<String>) {
     // the database with a confirmed overwrite of the same user value.
     let stale = root.join("stale");
     fs::create_dir(&stale).unwrap();
-    for (relative, entry) in tree(&journal) {
+    for (relative, entry) in tree(&journal).unwrap() {
         let path = stale.join(relative);
         match entry {
             Entry::Directory => fs::create_dir(path).unwrap(),
@@ -233,6 +243,7 @@ fn starts(root: &Path, rng: &mut Rng, differences: &mut Vec<String>) {
     fs::rename(&stale, &journal).unwrap();
     refused(
         root,
+        None,
         "stale journal",
         || DB::open_cf(&options(false), &path, TABLES),
         differences,
@@ -250,6 +261,7 @@ fn starts(root: &Path, rng: &mut Rng, differences: &mut Vec<String>) {
     fs::rename(&foreign, &journal).unwrap();
     refused(
         root,
+        None,
         "substituted journal",
         || DB::open_cf(&options(false), &path, TABLES),
         differences,
@@ -267,16 +279,19 @@ fn starts(root: &Path, rng: &mut Rng, differences: &mut Vec<String>) {
 fn writer(root: &Path) {
     let mut opts = options(true);
     opts.set_checkpoint_bytes(2048).unwrap();
+    let deadline = Instant::now() + model::budget(1);
     fs::write(root.join("ack-0"), []).unwrap();
     let db = DB::open(&opts, root.join("db")).unwrap();
-    for i in 1..=128u64 {
+    // A fast writer can exhaust a fixed batch count before the parent
+    // wakes up to kill it. Keep writing through the entire kill window.
+    for i in 1u64.. {
+        assert!(Instant::now() < deadline, "writer was never stopped");
         let mut batch = WriteBatch::default();
         batch.put(i.to_be_bytes(), i.to_le_bytes());
         batch.put(b"head", i.to_be_bytes());
         db.write(batch).unwrap();
         fs::write(root.join(format!("ack-{i}")), []).unwrap();
     }
-    panic!("writer was never stopped");
 }
 
 fn crash(root: &Path, after: usize, rng: &mut Rng, stop: Instant) {
@@ -304,7 +319,7 @@ fn crash(root: &Path, after: usize, rng: &mut Rng, stop: Instant) {
     child.kill().unwrap();
     assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
 
-    let n = (1..=128u64)
+    let n = (1u64..)
         .take_while(|i| root.join(format!("ack-{i}")).exists())
         .count() as u64;
     eprintln!("killed after ack {after} + {delay} us, confirmed {n}");

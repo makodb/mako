@@ -293,6 +293,9 @@ fn streamed_open_rejects_bad_early_entries_and_interior_receipts_before_writing(
     let root = dir.0.join("source");
     let (at, control) = {
         let db = DB::open_default(data(&root)).unwrap();
+        // The two settings below must be adjacent even across a history tick.
+        db.set_history_window(mako_rocksdb::HistoryWindow::KeepAll)
+            .unwrap();
         db.put(b"first", b"saved").unwrap();
         let at = db.replica_status().unwrap().applied_index;
         db.put(b"large", vec![7; 128 * 1024]).unwrap();

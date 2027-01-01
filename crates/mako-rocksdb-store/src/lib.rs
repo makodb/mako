@@ -189,6 +189,40 @@ impl RocksBlobs {
         if name == "mako.native-sequence-number" {
             return Ok(Some(self.db.latest_sequence_number()));
         }
+        if name == "mako.native-background-busy" {
+            use rocksdb::properties::{
+                COMPACTION_PENDING, MEM_TABLE_FLUSH_PENDING, NUM_RUNNING_COMPACTIONS,
+                NUM_RUNNING_FLUSHES,
+            };
+
+            // Pending work is per family, including the internal metadata
+            // family. Running counts cover the whole DB. New jobs can
+            // start between samples.
+            let names = self
+                .families
+                .lock()
+                .map_err(|_| BlobError::storage("family lock poisoned".into()))?;
+            for family in names.iter() {
+                let cf = self.family(family)?;
+                for property in [MEM_TABLE_FLUSH_PENDING, COMPACTION_PENDING] {
+                    let pending = self
+                        .db
+                        .property_int_value_cf(&cf, property)
+                        .map_err(error)?;
+                    if pending != Some(0) {
+                        return Ok(pending);
+                    }
+                }
+            }
+            for property in [NUM_RUNNING_FLUSHES, NUM_RUNNING_COMPACTIONS] {
+                match self.db.property_int_value(property).map_err(error)? {
+                    Some(0) => (),
+                    Some(_) => return Ok(Some(1)),
+                    None => return Ok(None),
+                }
+            }
+            return Ok(Some(0));
+        }
         self.db.property_int_value(name).map_err(error)
     }
     /// Open or create with ordered writes and point-in-time WAL recovery.

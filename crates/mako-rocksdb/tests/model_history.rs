@@ -145,6 +145,7 @@ fn overwrite(
         db.put(KEYS[0], &value).unwrap();
         rows[0].insert(KEYS[0].to_vec(), value);
         let start = Instant::now();
+        let mut sample = None;
         loop {
             let s = db.replica_status().unwrap();
             assert_eq!(s.checkpoint_bytes, LIMIT);
@@ -152,7 +153,6 @@ fn overwrite(
             assert_eq!(s.checkpoint_error, None);
             if s.checkpoint_index > previous && !s.checkpointing && s.applied_log_bytes < LIMIT {
                 assert!(s.retained_log_bytes < LIMIT, "{s:?}");
-                previous = s.checkpoint_index;
                 let prop = |name| db.property_int_value(name).unwrap().unwrap();
                 let files = prop("rocksdb.total-sst-files-size");
                 let buffered = prop("rocksdb.num-entries-active-mem-table")
@@ -163,8 +163,8 @@ fn overwrite(
                 // number of rounds grows. Cold files have no short deadline.
                 let bytes = files + buffered * PAYLOAD;
                 eprintln!(
-                    "round={round} cut={previous} log={} sst={files} buffered={buffered}",
-                    s.retained_log_bytes
+                    "round={round} cut={} log={} sst={files} buffered={buffered}",
+                    s.checkpoint_index, s.retained_log_bytes
                 );
                 if round >= 8 {
                     assert!(
@@ -173,11 +173,18 @@ fn overwrite(
                         round + 1
                     );
                 }
-                break;
+                // These counters are separate reads. Check the bound even
+                // during compaction, then require stable counts for this cut.
+                // Other families can have pending work until the next write.
+                let current = (s.checkpoint_index, files, buffered);
+                if sample.replace(current) == Some(current) {
+                    previous = s.checkpoint_index;
+                    break;
+                }
             }
             assert!(
                 start.elapsed() < Duration::from_secs(4),
-                "no cut in round {round}: {s:?}"
+                "no settled cut in round {round}: {s:?}"
             );
             thread::sleep(Duration::from_millis(10));
         }

@@ -57,15 +57,6 @@ fn prefix(db: &DB, n: u8) {
     );
 }
 
-fn wals(dir: &Path) -> BTreeMap<PathBuf, u64> {
-    fs::read_dir(dir)
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .filter(|p| p.extension().is_some_and(|ext| ext == "log"))
-        .map(|p| (p.clone(), p.metadata().unwrap().len()))
-        .collect()
-}
-
 fn crash() -> ! {
     // SAFETY: this process only signals itself.
     unsafe { libc::kill(libc::getpid(), libc::SIGKILL) };
@@ -222,10 +213,10 @@ fn first_unforced_transaction_can_disappear_entirely() {
         tx.put(b"second", b"b").unwrap();
         let journal = last_wal(&log(&root).join("base"));
         let forced = journal.metadata().unwrap().len();
-        let rows = wals(&data(&root));
+        let rows = live::baseline(&[&db], || wal_sizes(&data(&root)));
         tx.commit().unwrap();
         assert_eq!(db.replica_status().unwrap().checkpoint_index, 0);
-        assert_eq!(wals(&data(&root)), rows);
+        assert_eq!(wal_sizes(&data(&root)).unwrap(), rows);
         fs::write(root.join("length"), forced.to_string()).unwrap();
         crash();
     }
@@ -292,7 +283,7 @@ fn concurrent_decisions_recover_in_one_order() {
         db.put_opt(b"forced", b"seed", &options).unwrap();
         let wal = last_wal(&log(&root).join("base"));
         let forced = wal.metadata().unwrap().len();
-        let rows = wals(&data(&root));
+        let rows = live::baseline(&[&db], || wal_sizes(&data(&root)));
         let start = std::sync::Barrier::new(usize::from(WRITERS));
         std::thread::scope(|scope| {
             for writer in 0..WRITERS {
@@ -309,7 +300,7 @@ fn concurrent_decisions_recover_in_one_order() {
                 });
             }
         });
-        assert_eq!(wals(&data(&root)), rows);
+        assert_eq!(wal_sizes(&data(&root)).unwrap(), rows);
         fs::write(root.join("length"), forced.to_string()).unwrap();
         crash();
     }
@@ -369,7 +360,7 @@ fn check_prefix(name: &str, checkpointed: bool) {
     if let Some(root) = std::env::var_os(CHILD).map(PathBuf::from) {
         let db = DB::open_default(data(&root)).unwrap();
         transaction(&db, 1, false);
-        let rows = wals(&data(&root));
+        let rows = live::baseline(&[&db], || wal_sizes(&data(&root)));
         transaction(&db, 2, true);
         let journal = last_wal(&log(&root).join("base"));
         let forced = journal.metadata().unwrap().len();
@@ -381,7 +372,7 @@ fn check_prefix(name: &str, checkpointed: bool) {
         assert_eq!(last_wal(&log(&root).join("base")), journal);
         // There is no unforced row WAL suffix to cut independently. A
         // machine loss can discard all the dirty rows at every journal cut.
-        assert_eq!(wals(&data(&root)), rows);
+        assert_eq!(wal_sizes(&data(&root)).unwrap(), rows);
         fs::write(root.join("lengths"), format!("{forced} {third} {last}")).unwrap();
         crash();
     }
@@ -441,8 +432,13 @@ fn sync_on_one_member_covers_the_shared_prefix() {
             db.set_history_window(HistoryWindow::KeepAll).unwrap();
             transaction(db, 1, false);
         }
-        let rows = || [11, 22].map(|id| wals(&root.join("databases").join(id.to_string())));
-        let before = rows();
+        let rows = || {
+            Ok([
+                wal_sizes(&root.join("databases/11"))?,
+                wal_sizes(&root.join("databases/22"))?,
+            ])
+        };
+        let before = live::baseline(&[&a, &b], rows);
         transaction(&a, 2, false);
         transaction(&b, 2, true);
         let wal = last_wal(&root.join("log/base"));
@@ -453,7 +449,7 @@ fn sync_on_one_member_covers_the_shared_prefix() {
         .unwrap();
         transaction(&a, 3, false);
         transaction(&b, 3, false);
-        assert_eq!(rows(), before);
+        assert_eq!(rows().unwrap(), before);
         crash();
     }
     let dir = Directory::new();

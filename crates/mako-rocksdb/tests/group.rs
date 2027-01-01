@@ -124,19 +124,24 @@ fn automatic_group_cuts_retain_active_and_idle_members() {
         latest = write(&a, &[n; 512]);
     }
     let deadline = Instant::now() + TIMEOUT;
-    let wait = |through| loop {
+    let wait = |through, drain: bool| loop {
         let s = a.replica_status().unwrap();
         assert!(s.healthy && s.checkpoint_error.is_none(), "{s:?}");
-        if s.checkpoint_index >= through && !s.checkpointing {
+        // A history tick can append another record while the cut is being
+        // sealed. At the one-byte limit that record needs its own cut too.
+        if s.checkpoint_index >= through
+            && !s.checkpointing
+            && (!drain || s.checkpoint_index == s.applied_index)
+        {
             break s;
         }
         assert!(Instant::now() < deadline, "automatic group checkpoint stalled at {s:?}");
         std::thread::sleep(Duration::from_millis(10));
     };
-    wait(first + 1);
+    wait(first + 1, false);
     group.set_checkpoint_bytes(1).unwrap();
     let position = b.replica_status().unwrap().applied_index;
-    let status = wait(position);
+    let status = wait(position, true);
     assert_eq!(status.retained_log_bytes, 0);
     assert_eq!(a.resolve(latest).unwrap(), Outcome::Commit);
     assert_eq!(b.resolve(keep).unwrap(), Outcome::Commit);
@@ -162,6 +167,12 @@ fn the_group_timer_expires_idle_sessions_in_the_right_database() {
     let group = DatabaseGroup::open(options(&dir.0, true), catalog()).unwrap();
     let a = group.database(11).unwrap();
     let b = group.database(22).unwrap();
+    // A history tick on either writer would also advance this shared log
+    // and could be mistaken for the unsolicited expiry below.
+    for db in [&a, &b] {
+        db.set_history_window(mako_rocksdb::HistoryWindow::KeepAll)
+            .unwrap();
+    }
     let keep = write(&a, b"keep");
     let expire = write(&b, b"expire");
     let mut limits = b.session_limits().unwrap();

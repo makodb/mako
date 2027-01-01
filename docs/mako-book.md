@@ -351,9 +351,9 @@ controls separately from active HLC controls.
 
 <!-- component-inventory:start -->
 
-Counted 43 accounting units across 4,844 owned source files:
-**894,813 nonblank lines**
-and 966,355 physical lines including blanks. Excluded
+Counted 43 accounting units across 4,845 owned source files:
+**894,936 nonblank lines**
+and 966,480 physical lines including blanks. Excluded
 627 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
@@ -365,9 +365,9 @@ and 966,355 physical lines including blanks. Excluded
 | `mako-mongodb-collation` | 326 | 311 | 0 | 0 | 15 | 0 | 0 / 1 | 12 |
 | `mako-mongodb-compression` | 321 | 309 | 0 | 0 | 12 | 0 | 0 / 1 | 8 |
 | `mako-mongodb-decimal` | 262 | 206 | 0 | 0 | 56 | 0 | 0 / 1 | 9 |
-| `mako-rocksdb` | 19,491 | 3,736 | 15,726 | 0 | 29 | 0 | 3 / 0 | 198 |
+| `mako-rocksdb` | 19,581 | 3,736 | 15,816 | 0 | 29 | 0 | 3 / 0 | 198 |
 | `mako-rocksdb-cloud` | 1,944 | 988 | 649 | 0 | 307 | 0 | 0 / 2 | 14 |
-| `mako-rocksdb-store` | 3,598 | 2,582 | 1,016 | 0 | 0 | 0 | 1 / 1 | 80 |
+| `mako-rocksdb-store` | 3,631 | 2,615 | 1,016 | 0 | 0 | 0 | 1 / 1 | 80 |
 | `mako-runtime` | 52,111 | 28,545 | 22,974 | 0 | 592 | 0 | 9 / 2 | 413 |
 | `mako-sharding` | 31,862 | 16,122 | 2,587 | 13,047 | 106 | 0 | 0 / 1 | 1,025 |
 | `mako-spec-observer` | 253 | 0 | 253 | 0 | 0 | 0 | 0 / 0 | 0 |
@@ -401,7 +401,7 @@ and 966,355 physical lines including blanks. Excluded
 | `sto-rocksdb` | 12,548 | 8,023 | 3,804 | 721 | 0 | 0 | 2 / 3 | 305 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,048 | 0 | 8,048 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **894,813** | **372,555** | **347,500** | **51,454** | **123,188** | **116** | | |
+| **Total** | **894,936** | **372,588** | **347,590** | **51,454** | **123,188** | **116** | | |
 
 #### Declared local production dependencies
 

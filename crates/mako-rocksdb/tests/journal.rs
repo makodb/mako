@@ -5,6 +5,8 @@
 
 #[path = "support/client_loss.rs"]
 mod client_loss;
+#[path = "support/live.rs"]
+mod live;
 use client_loss::crash_handle;
 use mako_rocksdb::{
     ApplicationOptions, DatabaseGroup, Error, ErrorKind, GroupOptions, IteratorMode, Options,
@@ -259,6 +261,9 @@ fn a_stopped_restore_resumes_the_original_voter_and_transaction_history() {
         };
         let (before, id) = {
             let db = open(&original, true);
+            // Compare exact positions across the crash without a history tick.
+            db.set_history_window(mako_rocksdb::HistoryWindow::KeepAll)
+                .unwrap();
             let tx = db.transaction();
             tx.put(b"key", b"saved").unwrap();
             let id = tx.transaction_id().unwrap();
@@ -668,12 +673,24 @@ fn only_checkpoint(journal: &Path) -> PathBuf {
 const WAL_BLOCK: usize = 32 * 1024;
 const LARGE: u8 = 0x5a;
 
+fn wal_sizes(dir: &Path) -> std::io::Result<BTreeMap<PathBuf, u64>> {
+    let mut sizes = BTreeMap::new();
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.extension().is_some_and(|ext| ext == "log") {
+            let len = path.metadata()?.len();
+            sizes.insert(path, len);
+        }
+    }
+    Ok(sizes)
+}
+
 fn last_wal(path: &Path) -> PathBuf {
-    fs::read_dir(path)
+    wal_sizes(path)
         .unwrap()
-        .map(|e| e.unwrap().path())
-        .filter(|p| p.extension().is_some_and(|e| e == "log") && p.metadata().unwrap().len() > 0)
-        .max()
+        .into_iter()
+        .rev()
+        .find_map(|(path, size)| (size > 0).then_some(path))
         .expect("nonempty native WAL")
 }
 
