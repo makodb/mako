@@ -23,7 +23,9 @@ HISTORY_ROOT = ROOT / 'crates/sto-rocksdb'
 HISTORY_ENTRY = 'crates/sto-rocksdb/verification/history.rs'
 BOOTSTRAP_ROOT = ROOT / 'crates/raft-host'
 BOOTSTRAP_ENTRY = 'crates/raft-host/verification/bootstrap.rs'
-BOOTSTRAP_FILES = ('src/bootstrap_core.rs', 'verification/bootstrap.rs', 'verification/bootstrap_proofs.rs')
+CREATION_CORE = 'crates/sto-rocksdb/src/creation_core.rs'
+BOOTSTRAP_FILES = ('src/bootstrap_core.rs', 'verification/bootstrap.rs', 'verification/bootstrap_proofs.rs',
+                   'verification/bootstrap_prefix.rs')
 ADAPTERS = {
     'crates/mako-runtime/src/replication.rs': [
         'host.change_membership_before(', 'host.status().term, *expected_index, desired, deadline,',
@@ -180,6 +182,7 @@ ADAPTERS = {
         'if joining(mode) && path.join("CURRENT").try_exists().map_err(storage)?',
         'crate::node::standalone_lease(path, may_create)?', 'Directory::acquire(path, may_create)',
         'let root = data_parent(path)?', 'controller = controller.canonicalize().map_err(storage)?',
+        'if !bootstrap_core::history_allowed(position.index, history.is_some())',
         'JournalInspection::require_no_allocation(root).map_err(journal_error)?',
         'check_allocation(mode, application.initial_state_id().map_err(engine)?, &bootstrap, )?; if unbound { application.bind_creation(',
         'schema.table_specs()', 'single_settings(owner, schema, identity)?', 'saved.check(&request, pending)', 'bootstrap.plan_data(create)',
@@ -294,7 +297,8 @@ ADAPTERS = {
         'self.step != Step::Open', 'machine.recovery_position()? != Position::default()',
         'self.verified.replay(self.reader.view(), &self.verified.history, machine)',
         'std::fs::symlink_metadata(durable::allocation_path(directory)?)',
-        'durable::NewGroup::pending(config, Some(&bootstrap.database), None)?', 'allocation.id() != bootstrap.saved.group',
+        'let reserved = durable::NewGroup::pending(config, Some(&bootstrap.database), None)?.map(|allocation| allocation.id())',
+        'if !crate::bootstrap_core::check_reservation(reserved, bootstrap.saved.group)',
         'bootstrap.require_new_journal(data, applied)?', 'bootstrap.saved.allocation(directory)',
         'requested_create: config.create', 'bootstrap.decide(self.requested_create, Some(data), applied, Some(journal))?',
         'native: crate::journal_identity(&config.directory)?', 'membership: self.verified.membership.index',
@@ -364,6 +368,9 @@ ADAPTERS = {
         'rocks.publish_history(', 'let rocks = self.rocks(); let mut cutoff = rocks.cutoff(); if !self.distributed { cutoff = self.native_refresh_limit(cutoff); } rocks.refresh_changed(cutoff)', 'mark.extend_from_slice(&position.index.to_be_bytes())', 'crate::history::above_cutoff(cutoff, proposed)'],
     'crates/sto-rocksdb/src/directory/creation.rs': ['Sha256::digest(body).as_slice() != sum', 'record.id != self.database_id()?',
         'self.ensure_import_complete()?',
+        'let pending = pending(root)?', 'metadata(&root.join("CREATED"))?.map(|m| m.is_file())',
+        'let marked = match choose_record(pending, created)', 'RecordName::Adopting => true',
+        'RecordName::Created => false', 'Self::read(root, marked)?',
         'record.journal.is_some() && record.journal != journal', 'write(&pending, &record.encode(layout))?',
         'fs::rename(pending, self.root.join("CREATED"))?', 'super::sync(&self.root)?'],
     'crates/sto-rocksdb/src/database.rs': ['history_core::at_or_before(', 'history_core::next_generation(old)', 'rocks.write_rows(&writes, &ops)',
@@ -379,9 +386,13 @@ ADAPTERS = {
         'if pending(root)? { Ok(RocksBlobs::inspect_rows(path, META, layout)?) } else { Ok(RocksBlobs::inspect_working_rows(path, META, layout)?) }',
         'Placement::Local if resuming => { Store::open_existing_strict(', 'Placement::Local => Store::from_native(Arc::new(RocksBlobs::reopen_working_rows::<crate::row::Collapsed>(',
         'file.sync_all()', 'fs::rename(', 'publish_link(',
-        'logged || db.history_mark().1 != 0 || db.get(crate::distributed::IMPORTING)?.is_some()',
+        'if !crate::creation_core::private_history(logged, db.history_mark().1) '
+        '|| db.get(crate::distributed::IMPORTING)?.is_some() || db.get(crate::history::CUTOFF_RECEIPT)?.is_some()',
         'write(&pending, &identity)?', 'native.ensure_metadata(META, block_layout)?', 'key: crate::recovery::DATABASE_ID', 'write(&root.join("CURRENT"), name.as_bytes())?'],
     'crates/raft-host/src/durable.rs': ['NewGroup::reserve(cfg, database.as_deref(), allocated.take())', 'Self::pending(cfg, database, None)?', 'Self::allocate()?', 'fs::rename(&temp, &path).map_err(allocation_io)?', 'fs::remove_file(&path)?', 'sync_parent(&path)?',
+        'let founder = cfg.peers.len() == 1 && cfg.peers[0].id == cfg.node',
+        'if !crate::bootstrap_core::allocation_owner(id, selected.map(|h| h.group), founder)',
+        'id == 0 || Self::record(id, &setting, cfg, database)? != bytes',
         'checked.replay(self.log.journal.view(), &self.history, machine)',
         'if header.format != AUTHORITY_FORMAT', 'format: AUTHORITY_FORMAT.into()',
         'let fs: Arc<dyn StoreFs> = Arc::new(RealFs::with_sync_writes(true))',
@@ -419,6 +430,44 @@ ADAPTERS = {
 # The native adapters provide the evidence for may_trim. Check the order
 # inside each adapter in addition to the regular call-site inventory.
 CHECKPOINT_STEPS = [
+    # Evidence and publication order used in the bootstrap prefix proof.
+    ('crates/mako-runtime/src/log_ownership.rs', (
+        'let pending = directory.pending().map_err(data_error)?',
+        'let selected = directory.selected().map_err(data_error)?',
+        'let existing = root.try_exists().map_err(storage)?; let record = directory.creation().map_err(data_error)?',
+        'let source = bootstrap_core::data_source(selected, pending, record.is_some(), create, existing)',
+        'if source == Source::Refuse', 'if source == Source::Prepare',
+        'JournalInspection::require_no_allocation(root)', 'return Ok(Open::Fresh(directory, record))',
+        'if id != record.id', 'let saved = view.identity().map_err(data_error)?',
+        'let journal = match bootstrap_core::journal_source(existing, pending, head.position.index, saved.as_deref(), identity,)',
+        'Some(Source::Inspect) => {', 'head.verify(&journal, owner, sync, identity, Some(&data),',
+        'Some(Source::Prepare) => {', 'bootstrap.require_new_journal(&id, head.position.index)',
+        'Ok(Open::Selected(data, journal))')),
+    ('crates/sto-rocksdb/src/directory.rs', (
+        'file.write_all(bytes)?', 'file.sync_all()?', 'fs::rename(&temporary, path)?', 'sync(path.parent().unwrap())')),
+    ('crates/sto-rocksdb/src/directory.rs', (
+        'write(&pending, &identity)?', 'native.ensure_metadata(META, block_layout)?',
+        'key: crate::recovery::DATABASE_ID', 'rocks.write_batch(&ops)?',
+        'publish(&root, &public, &name)?')),
+    ('crates/raft-host/src/durable.rs', (
+        'let mut file = fs::File::create_new(&temp).map_err(allocation_io)?',
+        'file.sync_all().map_err(allocation_io)?', 'fs::rename(&temp, &path).map_err(allocation_io)?',
+        'for parent in std::path::absolute(&cfg.directory)')),
+    ('src/deptran/raft/store/src/journal.rs', (
+        'let (identity, mut authority) = resolve(None).map_err(io::Error::other)?',
+        'let side = staging::claim(parent, &name, database.as_deref()).map_err(creating)?',
+        'staging::pin_base(&side).map_err(creating)?', 'let mut journal = Journal::create_bound(',
+        'journal.flush().map_err(io::Error::other)?', 'fresh.publish(&side).map_err(creating)?',
+        'fs::File::open(&side).and_then(|f| f.sync_all()).map_err(creating)?',
+        'staging::publish(&side, path).map_err(creating)?', 'for ancestor in path.ancestors()',
+        'fs::File::open(p).and_then(|f| f.sync_all())?')),
+    ('src/deptran/raft/store/src/journal/staging.rs', (
+        'fs::remove_file(side.join(OWNER))?', 'fs::remove_file(side.join(BASE))?',
+        'File::open(side)?.sync_all()?', 'fs::rename(side, path)')),
+    ('crates/raft-host/src/durable.rs', (
+        'let opened = Self::open(cfg, placement, binding)?',
+        'if opened.log.journal.sequence == 0 && opened.checked.header.founder.is_some()',
+        'fs::remove_file(&path)?', 'sync_parent(&path)?')),
     ('crates/mako-runtime/src/node.rs', (
         'pub fn start_embedded(config: Config)',
         'if embedded && sync && config.nodes == 1 && !config.migration && config.manager.is_none() && matches!(mode, crate::log::Mode::Local(_))',
@@ -1041,14 +1090,20 @@ def audit():
     audit_configuration()
     if tomllib.loads((BOOTSTRAP_ROOT/'Cargo.toml').read_text())['dependencies']['vstd'] != '='+host.CRATES_VERSION:
         raise SystemExit('Bootstrap policy Verus pin drift')
-    if (ROOT/BOOTSTRAP_ENTRY).read_text() != '#[path = "../src/bootstrap_core.rs"]\npub mod bootstrap_core;\npub mod bootstrap_proofs;\n':
+    if (ROOT/BOOTSTRAP_ENTRY).read_text() != (
+            '#[path = "../src/bootstrap_core.rs"]\npub mod bootstrap_core;\npub mod bootstrap_proofs;\n'
+            '#[path = "../../sto-rocksdb/src/creation_core.rs"]\npub mod creation_core;\npub mod bootstrap_prefix;\n'):
         raise SystemExit('Bootstrap policy mapping changed')
     production = host.core_code((BOOTSTRAP_ROOT/'src/lib.rs').read_text())
     if not re.search(r'(?:^|;)\s*pub mod bootstrap_core;', production) or production.count('mod bootstrap_core') != 1:
         raise SystemExit('Production bootstrap policy mapping changed')
-    for name in ('src/bootstrap_core.rs', 'verification/bootstrap_proofs.rs'):
+    for name in ('src/bootstrap_core.rs', 'verification/bootstrap_proofs.rs', 'verification/bootstrap_prefix.rs'):
         path = BOOTSTRAP_ROOT/name
         audit_file(path, path.read_text())
+    production = host.core_code((HISTORY_ROOT/'src/lib.rs').read_text())
+    if not re.search(r'(?:^|;)\s*mod creation_core;', production) or production.count('mod creation_core') != 1:
+        raise SystemExit('Production creation policy mapping changed')
+    audit_file(ROOT/CREATION_CORE, (ROOT/CREATION_CORE).read_text())
     audit_checkpoint_order()
     if tomllib.loads((HISTORY_ROOT/'Cargo.toml').read_text())['dependencies']['vstd'] != '='+host.CRATES_VERSION:
         raise SystemExit('Historical version policy pin drift')
@@ -1089,9 +1144,9 @@ def audit():
     if not isinstance(inventory, ast.Dict) or len(inventory.keys) != len(ADAPTERS):
         raise SystemExit('Duplicate or invalid trusted adapter inventory')
     for name, sites in ADAPTERS.items():
-        source = (ROOT/name).read_text()
+        source = re.sub(r'\s+', '', (ROOT/name).read_text())
         for site in sites:
-            if re.sub(r'\s+', '', site) not in re.sub(r'\s+', '', source):
+            if re.sub(r'\s+', '', site) not in source:
                 raise SystemExit(f'Trusted adapter mapping changed: {name}: {site}')
     for crate in ('shard-host-core',):
         deps = tomllib.loads((ROOT/'crates'/crate/'Cargo.toml').read_text())['dependencies']
@@ -1406,6 +1461,38 @@ CONTROLS = [
     ('2PC rejects every prepared transaction', 'two_phase.rs', 'if !self.refused && self.all_prepared() { Decision::Commit } else { Decision::Abort }', 'Decision::Abort', 'two_phase', 'Coordinator::proposed'),
 ]
 
+# Only the single-function controls use these smaller crate roots. Retain
+# each production module intact, including its attributes and dependencies.
+# Verus must also prove the unmutated target module in every such root.
+CONTROL_IMPORTS = {
+    'epoch_admission': (
+        'bytes directory directory_proofs durable_codec durable_engine durable_kv durable_participant '
+        'ghost_log leases participant routing routing_codec routing_codec_proofs routing_proofs '
+        'sharding_partition sharding_placement storage transfer types'),
+    'transaction_range_bridge': 'ghost_log sharding_partition sharding_placement transaction_core',
+    'history_core': '', 'bootstrap_core': '', 'creation_core': '',
+    'admission': '', 'two_phase': '', 'occ': '', 'replica': '', 'recovery': '', 'epochs': '', 'ranges': '',
+    'journal': 'two_phase', 'driver': 'two_phase',
+    'sessions': 'admission journal two_phase',
+    'commit_history': 'driver journal two_phase',
+    'progress': 'commit_history driver journal two_phase',
+    'range_history': 'epochs ranges two_phase',
+    'range_progress': 'commit_history driver epochs journal progress range_history ranges two_phase',
+}
+
+
+def control_root(source, module):
+    wanted = {module, *CONTROL_IMPORTS[module].split()}
+    # The source audits check the originals; copy only complete declarations
+    # in their original order. A missing import is a hard compiler failure.
+    declarations = list(re.finditer(r'(?m)(?:^#\[[^\n]+\]\n)*^pub mod (\w+);', source))
+    kept = [m for m in declarations if m[1] in wanted]
+    if len(kept) != len(wanted) or {m[1] for m in kept} != wanted:
+        raise RuntimeError(f'{module}: control module declarations changed')
+    attrs = re.findall(r'^#!\[.*\]$', source, re.M)
+    return '\n'.join([*attrs, *(m[0] for m in kept)]) + '\n'
+
+
 @dataclass(frozen=True)
 class Control:
     name: str
@@ -1417,31 +1504,39 @@ class Control:
     entry: str
     sources: dict[str, Path]
 
-    def check(self, proof):
-        # Every invocation still checks a single mutation in its original
-        # crate. Only the changed file is private. Never write through a link.
+    def check(self, proof, *, original=False):
+        # Keep the original module path and one mutation per invocation.
+        # Never write through a symlink, including the private crate root.
         with tempfile.TemporaryDirectory(prefix='mako-upper-control-') as tmp:
             dest = Path(tmp)
             source = self.sources[self.filename].read_text()
             if source.count(self.before) != 1:
                 raise RuntimeError(f'{self.name}: mutation site changed')
-            for filename, original in self.sources.items():
+            for filename, original_path in self.sources.items():
                 path = dest/filename
                 path.parent.mkdir(parents=True, exist_ok=True)
-                if filename == self.filename:
+                if filename == self.entry and self.module in CONTROL_IMPORTS:
+                    path.write_text(control_root(original_path.read_text(), self.module))
+                elif filename == self.filename and not original:
                     path.write_text(source.replace(self.before, self.after))
                 else:
-                    path.symlink_to(original)
+                    path.symlink_to(original_path)
             if self.entry not in self.sources:
                 # Standalone legacy coordinator, retention and registry.
                 (dest/self.entry).write_text(f'pub mod {self.module};\n')
-            proof(self.name, self.entry, cwd=dest, reject=True,
-                  module=self.module, function=self.function)
+            if original:
+                proof('original-' + self.module, self.entry, cwd=dest, module=self.module)
+            else:
+                proof(self.name, self.entry, cwd=dest, reject=True,
+                      module=self.module, function=self.function)
 
 
-def controls():
+def controls(*, crash_prefix=False):
     verified = {'src/'+p.name: p for p in CORE.iterdir()}
     for name, filename, before, after, module, function in CONTROLS:
+        checkpoint = module == 'retention' and function in ('checkpoint_replay', 'checkpoint_crash_prefix')
+        if checkpoint != crash_prefix:
+            continue
         if filename == 'coordinator.rs':
             sources = {'src/coordinator.rs': LEGACY/'legacy_coordinator.rs'}
         elif filename == 'retention.rs':
@@ -1740,7 +1835,54 @@ RECORD_CONTROLS = [
     ('drop application after pinning', 'same_id(pin, j.native) && (!s.marker || !s.direct || s.applied == 1)', 'same_id(pin, j.native)'),
 ]
 
-def bootstrap_controls():
+# Mutate the executable file decisions as well as the independently
+# specified ordering of durable effects. All use the same bootstrap entry.
+PREFIX_CONTROLS = [
+    ('creation_core', 'choose_record', 'accept both marker names',
+     'Some(true) if !pending =>', 'Some(true) =>'),
+    ('creation_core', 'choose_record', 'follow a foreign completion path',
+     'Some(true) if !pending =>', 'Some(_) if !pending =>'),
+    ('creation_core', 'private_history', 'private generation admits a settings record',
+     '!logged && history_index == 0', 'history_index == 0'),
+    ('creation_core', 'private_history', 'private generation inherits a cutoff',
+     '!logged && history_index == 0', '!logged'),
+    ('bootstrap_core', 'publication', 'read a staged tree',
+     'if visible { return Source::Inspect; }', 'if visible || permitted { return Source::Inspect; }'),
+    ('bootstrap_core', 'publication', 'ignore a later publication',
+     'if dependent || !permitted', 'if !permitted'),
+    ('bootstrap_core', 'data_source', 'replace a sealed generation',
+     'publication(selected, pending || (create && !recorded), log)', 'publication(selected, pending || create, log)'),
+    ('bootstrap_core', 'data_source', 'forget a surviving journal',
+     'publication(selected, pending || (create && !recorded), log)',
+     'publication(selected, pending || (create && !recorded), false)'),
+    ('bootstrap_core', 'history_allowed', 'history at zero',
+     '!saved || applied != 0', 'true'),
+    ('bootstrap_core', 'journal_source', 'fill in schema after journal rename',
+     'None => if !matches!(source, Source::Prepare) { return None; },', 'None => {},'),
+    ('bootstrap_core', 'journal_source', 'accept foreign schema',
+     'if !same_id(bytes, expected) { return None; }', 'if false { return None; }'),
+    ('bootstrap_core', 'journal_source', 'restart an applied journal',
+     'publication(log, pending, applied != 0)', 'publication(log, pending, false)'),
+    ('bootstrap_core', 'allocation_owner', 'reuse allocation for a different header',
+     'Some(group) => group == id,', 'Some(group) => true,'),
+    ('bootstrap_core', 'allocation_owner', 'reserve as a non-founder',
+     'None => founder,', 'None => true,'),
+    ('bootstrap_core', 'check_reservation', 'adopt a different reserved group',
+     'Some(id) => id == group,', 'Some(id) => true,'),
+    ('bootstrap_prefix', 'bootstrap_crash_prefix', 'select data before CURRENT rename',
+     'visible(k, 17, 22, d.id)', 'visible(k, 17, 21, d.id)'),
+    ('bootstrap_prefix', 'bootstrap_crash_prefix', 'select journal before directory rename',
+     'visible(k, 38, 45, header)', 'visible(k, 38, 44, header)'),
+    ('bootstrap_prefix', 'bootstrap_crash_prefix', 'forget allocation before publication',
+     'if 33 <= k < 48', 'if 33 <= k < 44'),
+    ('bootstrap_prefix', 'bootstrap_crash_prefix', 'publish a different native journal ID',
+     'native: d.native, node:', 'native: d.id, node:'),
+    ('bootstrap_prefix', 'no_mixed_publication', 'ignore reservation before data',
+     'if e.allocation is Some || !clean_history', 'if !clean_history'),
+]
+
+
+def bootstrap_controls(*, crash_prefix=False):
     controls = [('src/bootstrap_core.rs', 'bootstrap_core', 'decide', *c) for c in BOOTSTRAP_CONTROLS]
     controls.extend(('src/bootstrap_core.rs', 'bootstrap_core', 'check_record', *c) for c in RECORD_CONTROLS)
     # Exercise the crash invariant and ranking argument independently of
@@ -1765,7 +1907,15 @@ def bootstrap_controls():
          'mark an established database for creation', 'Step::Open | Step::Refuse => s,',
          'Step::Open | Step::Refuse => Disk { marker: true, ..s },'),
     ])
-    sources = {p: BOOTSTRAP_ROOT/p for p in BOOTSTRAP_FILES}
-    for filename, module, function, name, before, after in controls:
-        yield Control('bootstrap '+name, filename, before, after, module, function,
-                      'verification/bootstrap.rs', sources)
+    root = 'crates/raft-host/'
+    sources = {root+p: BOOTSTRAP_ROOT/p for p in BOOTSTRAP_FILES}
+    sources[CREATION_CORE] = ROOT/CREATION_CORE
+    if not crash_prefix:
+        for filename, module, function, name, before, after in controls:
+            yield Control('bootstrap '+name, root+filename, before, after, module, function, BOOTSTRAP_ENTRY, sources)
+        return
+    files = {'bootstrap_core': root+'src/bootstrap_core.rs', 'creation_core': CREATION_CORE,
+             'bootstrap_prefix': root+'verification/bootstrap_prefix.rs'}
+    for module, function, name, before, after in PREFIX_CONTROLS:
+        yield Control('bootstrap prefix '+name, files[module], before, after, module, function,
+                      BOOTSTRAP_ENTRY, sources)

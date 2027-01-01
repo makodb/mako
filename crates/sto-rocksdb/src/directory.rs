@@ -324,7 +324,8 @@ fn check_private_generation(
         logged = key.starts_with(crate::distributed::METADATA);
         Ok(false)
     })?;
-    if logged || db.history_mark().1 != 0 || db.get(crate::distributed::IMPORTING)?.is_some()
+    if !crate::creation_core::private_history(logged, db.history_mark().1)
+        || db.get(crate::distributed::IMPORTING)?.is_some()
         || db.get(crate::history::CUTOFF_RECEIPT)?.is_some()
     {
         return Err(Error::Corruption(

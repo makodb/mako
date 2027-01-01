@@ -220,9 +220,9 @@ impl JournalInspection {
     /// Read-only check before reopening marked data without a selected
     /// journal. Creation repeats it under the journal lease.
     pub fn check_allocation(config: &Config, bootstrap: &Bootstrap) -> io::Result<()> {
-        if durable::NewGroup::pending(config, Some(&bootstrap.database), None)?
-            .is_some_and(|allocation| allocation.id() != bootstrap.saved.group)
-        {
+        let reserved = durable::NewGroup::pending(config, Some(&bootstrap.database), None)?
+            .map(|allocation| allocation.id());
+        if !crate::bootstrap_core::check_reservation(reserved, bootstrap.saved.group) {
             return Err(invalid(
                 "pending founder allocation differs from creation record",
             ));

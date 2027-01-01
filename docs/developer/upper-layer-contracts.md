@@ -534,6 +534,34 @@ atomic RocksDB recovery batches. The proof excludes torn native records,
 out-of-band changes, unavailable storage and permanent loss of progress.
 The age of a marker alone never authorizes replay of later entries.
 
+`bootstrap_crash_prefix` in `raft-host/verification/bootstrap_prefix.rs` connects
+the 48 local history creation cuts through allocation removal to that proof.
+The controller chooses one regular creation record. Under the lease,
+`log_ownership::inspect` calls `data_source` and `journal_source`. Both use
+`publication`. A canonical name requires inspection even when creation is
+allowed. A missing name permits preparation only with authority and no
+dependent state. The next step for a matching direct founder is as follows.
+
+| Last surviving publication | Action |
+| --- | --- |
+| No intent | Require explicit creation |
+| `ADOPTING` | Resume initialization with the recorded IDs, even if the private batch is complete |
+| `CURRENT` | Validate the generation and bind any missing schema at zero before preparing the journal |
+| Founder allocation | Check its binding and retain its group when rebuilding the private journal |
+| Journal directory | Inspect its header and keep its native ID, including after allocation removal |
+
+The proof permits a different ID draw on retry. Every finite sequence of
+interrupted retries preserves the selected IDs. Six surviving logical steps
+suffice from an empty path with creation permission. The final pair carries
+the chosen IDs, settings, native pin and applied founding entry, and the next
+open admits that pair.
+`no_mixed_publication` also checks inconsistent observations, including a
+schema missing after the journal rename and history at position zero.
+No user operation is acknowledged during these cuts. The adapters still own
+strict decoding, exclusive leases, safe staging cleanup and the actual barriers.
+Real crashes check those operations, RocksDB recovery, subsequent cutoffs and
+learner installation.
+
 ## Message delivery
 
 Transport exchanges owned, bounded messages with configured peers. Delivery may
@@ -620,7 +648,7 @@ and 2PC proofs continue to cover protocol policy; the facade adds no new protoco
 | Serializability composition | Frozen reads/writes and row/predicate storage contract | Exhaustive small histories with independent serial-order oracle; focused native write-skew tests |
 | Prepared physical lifetime | Runtime `prepared.rs`, `receiver.rs`, owned native API | Native listener teardown, late message, migration pin, restart and saved-decision regressions |
 | Authoritative journal and replay | Runtime `log.rs`, `log/materialization.rs` | Separate RocksDB and Raft checks; native checkpoint, restart, prepared failover and receipt recovery |
-| Resumable creation | `raft-host/src/bootstrap_core.rs`, runtime `log_ownership.rs`, `node/group.rs`, MongoDB `storage/backend/raft.rs` | Verus restart induction, negative controls and real process stops in `mako-rocksdb/tests/journal/bootstrap.rs` |
+| Resumable creation | `raft-host/src/bootstrap_core.rs`, `sto-rocksdb/src/creation_core.rs`, runtime `log_ownership.rs`, `node/group.rs`, MongoDB `storage/backend/raft.rs` | Verus restart induction, local publication prefixes, negative controls and real process stops in `mako-rocksdb/tests/journal/bootstrap.rs` and `history.rs` |
 | Delivery and discovery | `remote.rs`, gateway SDK, runtime `rpc.rs` | Deterministic delivery faults and separate real SRPC/runtime tests |
 | Sharding/migration effects | Existing protocol actors, storage host and native migration adapter | Production Verus proofs, semantic controls, ordered byte/absence oracles and native migration tests |
 
@@ -631,6 +659,17 @@ proofs remain in the core gate but do not replace verification of the new path.
 
 Source audits check the production call mappings and reject proof escapes.
 Dependency audits check both the selected Cargo graph and emitted artifacts.
+The upper gate verifies the complete production crates. Single-function
+controls can load smaller crate roots built from the original module
+declarations. Each control changes one site in a private tree and must
+produce a semantic rejection of the targeted function. Compiler errors and
+resource limits fail the check.
+
+Both full crash-prefix proofs run in the 300-second upper job. The extended
+proof job runs `bash ci/upper.sh --extended-controls --cpus 4`. It verifies the
+unmodified target module in each smaller root, repeats both full proofs and
+checks 13 checkpoint and 20 bootstrap mutations. The scheduler test checks
+that the two jobs cover each mutation exactly once.
 C/C++ compilers are disabled in the fast gate. These checks support
 correspondence; they do not prove the trusted physical adapters, journal
 implementation, RPC transport or Rust runtime as a whole.

@@ -16,11 +16,40 @@ CONTRACTS = ('crates/sto-core/src/protocol/contracts.rs', 'crates/sto-core/src/p
              'crates/mako-storage-api/', 'crates/shard-host-core/',
              'src/cluster/storage.rs','src/cluster/transfer.rs','src/cluster/types.rs')
 
+# These adapters and both canonical modules share a bootstrap proof root.
+# Keep their normal component jobs in addition to the upper verification.
+BOOTSTRAP = (
+    'crates/mako-runtime/src/log_ownership.rs',
+    'crates/raft-host/verification/bootstrap', 'crates/raft-host/src/bootstrap_core.rs',
+    'crates/raft-host/src/creation.rs', 'crates/raft-host/src/lib.rs',
+    'crates/raft-host/src/durable.rs', 'crates/raft-host/src/inspection.rs',
+    'crates/sto-rocksdb/src/creation_core.rs', 'crates/sto-rocksdb/src/lib.rs',
+    'crates/sto-rocksdb/src/directory.rs', 'crates/sto-rocksdb/src/directory/creation.rs',
+    'crates/sto-rocksdb/src/distributed.rs', 'src/deptran/raft/store/src/journal.rs',
+    'src/deptran/raft/store/src/journal/staging.rs', 'src/deptran/raft/store/src/journal/placement.rs',
+)
+
+# Extended verifies the unmodified target modules used by the single-function
+# controls. Include their crate roots and dependencies, even for a source-only
+# change that would otherwise run just the upper check.
+CONTROL_SOURCES = (
+    'src/cluster/lib.rs', 'src/cluster/bytes.rs', 'src/cluster/directory',
+    'src/cluster/durable_', 'src/cluster/epoch_admission', 'src/cluster/ghost_log',
+    'src/cluster/leases.rs', 'src/cluster/participant', 'src/cluster/routing',
+    'src/cluster/storage', 'src/cluster/transaction_range_bridge.rs',
+    'src/cluster/transfer', 'src/cluster/types.rs', 'tla/mako/src/',
+    'crates/sto-core/src/protocol/verified/', 'crates/sto-rocksdb/src/history_core.rs',
+    'crates/sto-rocksdb/verification/history',
+)
+
+
 def select(paths, event='pull_request'):
     gates = {name:event in ('schedule','workflow_dispatch') for name in NAMES}
     for path in paths:
         if path.startswith(('docs/','.claude/')) or path.endswith('.md'):
             continue
+        if path.startswith(BOOTSTRAP + CONTROL_SOURCES) or path == 'ci/upper.sh':
+            gates['upper']=gates['extended']=True
         if path.startswith(('crates/sto-core/tests/protocol_', 'crates/sto-core/tests/legacy_coordinator.rs',)):
             gates['upper']=True
         elif path.startswith(('scripts/ci/weekly_performance.py','scripts/ci/test_weekly_performance.py')):
@@ -36,7 +65,7 @@ def select(paths, event='pull_request'):
                               'src/cluster/lib.rs', 'src/cluster/Cargo.')):
             gates['upper']=gates['integration']=True
         elif path in ('scripts/upper_check.py', 'scripts/upper_protocol_proof.py'):
-            gates['upper']=gates['raft_proofs']=True
+            gates['upper']=gates['extended']=gates['raft_proofs']=True
         elif path.startswith(('crates/sto-core/src/protocol/','crates/sto-core/verification/','src/cluster/','tla/mako/',
                               'scripts/upper_', 'scripts/check_sto_boundary.py', 'ci/upper.sh')):
             gates['upper']=True
@@ -46,7 +75,7 @@ def select(paths, event='pull_request'):
             if path in ('crates/mako-runtime/src/gateway_protocol.rs', 'crates/mako-runtime/tests/support/gateway_contract.rs'):
                 gates['upper']=True
         elif path in ('src/deptran/raft/core/src/retention.rs', 'src/deptran/raft/core/src/lib.rs'):
-            gates['upper']=gates['replication']=gates['integration']=gates['raft_proofs']=True
+            gates['upper']=gates['extended']=gates['replication']=gates['integration']=gates['raft_proofs']=True
         elif path.startswith(('src/deptran/raft/', 'crates/raft-host/')):
             gates['replication']=gates['integration']=gates['raft_proofs']=True
         elif path.startswith(('scripts/raft_membership_proof.py', 'scripts/verus/')):

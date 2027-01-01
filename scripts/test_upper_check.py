@@ -3,6 +3,7 @@ from contextlib import redirect_stdout
 from functools import partial
 import io
 import os
+import re
 from pathlib import Path
 import signal
 import subprocess
@@ -25,6 +26,7 @@ class UpperScheduler(unittest.TestCase):
             import upper_protocol_proof as core
 
         calls = []
+        roots = {}
 
         def record(name, entry, cwd=upper.ROOT, reject=False, module=None, function=None,
                    minimum=1, threads=1):
@@ -32,6 +34,12 @@ class UpperScheduler(unittest.TestCase):
             if reject:
                 self.assertTrue(module and function)
                 self.assertNotEqual(cwd, upper.ROOT)
+            if module in core.CONTROL_IMPORTS:
+                root = (cwd/entry).read_text()
+                self.assertIn(f'pub mod {module};', root)
+                if entry == 'src/mod.rs':
+                    self.assertIn('#![forbid(unsafe_code)]', root)
+                self.assertEqual(roots.setdefault(module, root), root)
             self.assertEqual(threads, budgets[name])
             calls.append((name, reject, minimum))
 
@@ -53,11 +61,69 @@ class UpperScheduler(unittest.TestCase):
         for name, minimum in {
             'production-sharding': 1654, 'storage-host-core': 40,
             'distributed-sto-decisions': 167, 'historical-scalar-coordinator': 10,
-            'raft-log-retention': 23, 'historical-version-policy': 55, 'resumable-bootstrap': 23,
+            'raft-log-retention': 23, 'historical-version-policy': 55, 'resumable-bootstrap': 38,
         }.items():
             self.assertGreaterEqual(positives[name], minimum)
-        self.assertGreaterEqual(sum(reject for _, reject, _ in calls), 289)
+        regular = {name for name, reject, _ in calls if reject}
+        self.assertGreaterEqual(len(regular), 276)
+        split = len(calls)
+        extended = list(upper.verification_steps(4, host, core, record, self.fail, extended_controls=True))
+        budgets = {step.name: step.cpus for step in extended}
+        self.assertEqual(len(extended), len(budgets))
+        upper.schedule(extended, 4, lambda: None)
+        self.assertCountEqual(budgets.keys(), [name for name, _, _ in calls[split:]])
+        repeated = {name: minimum for name, reject, minimum in calls[split:] if not reject}
+        for name in ('resumable-bootstrap', 'raft-log-retention'):
+            self.assertEqual(repeated[name], positives[name])
+        self.assertEqual(roots.keys(), core.CONTROL_IMPORTS.keys())
+        self.assertEqual({name for name in repeated if name.startswith('original-')},
+                         {'original-' + name for name in roots})
+        crashes = {name for name, reject, _ in calls[split:] if reject}
+        self.assertFalse(regular & crashes)
+        self.assertGreaterEqual(sum(name.startswith('bootstrap prefix ') for name in crashes), 20)
+        checkpoint = {name for name, _, _, _, module, function in core.CONTROLS
+                      if module == 'retention' and function in ('checkpoint_replay', 'checkpoint_crash_prefix')}
+        self.assertGreaterEqual(len(checkpoint), 13)
+        self.assertEqual(crashes, checkpoint | {'bootstrap prefix ' + c[2] for c in core.PREFIX_CONTROLS})
+        self.assertTrue({c[0] for c in core.CONTROLS} <= regular | crashes)
+        self.assertGreaterEqual(sum(reject for _, reject, _ in calls), 309)
+        self.assertGreaterEqual(sum(reject and not name.startswith('bootstrap prefix ')
+                                    for name, reject, _ in calls), 289)
+        self.assertGreaterEqual(sum(reject and name.startswith('bootstrap prefix ')
+                                    for name, reject, _ in calls), 20)
         self.assertEqual(before, upper.source_inputs())
+
+    def test_control_root_preserves_the_selected_declaration(self):
+        with patch.dict(os.environ, VERUS_PATH=sys.executable):
+            import upper_protocol_proof as core
+        from ci.select_gates import select
+        for target in ('epoch_admission', 'transaction_range_bridge'):
+            for module in (target, *core.CONTROL_IMPORTS[target].split()):
+                path = f'src/cluster/{module}.rs'
+                if (upper.ROOT/path).is_file():
+                    self.assertTrue(select([path])['extended'], path)
+        selected = '#![forbid(unsafe_code)]\n#[cfg(test)]\n#[path = "actual.rs"]\npub mod bootstrap_core;\n'
+        other = '#[path = "other.rs"]\npub mod other;\n'
+        self.assertEqual(core.control_root(selected + other, 'bootstrap_core'), selected)
+        for invalid in (other, selected + selected):
+            with self.assertRaises(RuntimeError):
+                core.control_root(invalid, 'bootstrap_core')
+
+    def test_bootstrap_publication_cut_numbers(self):
+        # bootstrap_prefix.rs counts the real named cuts from one. Revisit
+        # the durable projection when a new write moves an authority edge.
+        test = (upper.ROOT/'crates/mako-rocksdb/tests/journal/bootstrap.rs').read_text()
+        cuts = []
+        for group in ('CONTROLLER', 'GENERATION', 'SELECTOR', 'ALLOCATION', 'JOURNAL'):
+            array = re.search(rf'const {group}_CUTS: .*?= &\[(.*?)\];', test, re.S)
+            self.assertIsNotNone(array)
+            cuts.extend(re.findall(r'"([^"]+)"', array[1]))
+        self.assertEqual(len(cuts), 48)
+        self.assertEqual(len(set(cuts)), 48)
+        for ordinal, name in [(8, 'marker-renamed'), (17, 'data-id'), (22, 'selector-renamed'),
+                              (28, 'schema'), (33, 'bootstrap.allocation-renamed'), (38, 'store/header'),
+                              (45, 'store/renamed'), (48, 'bootstrap.allocation-removed')]:
+            self.assertEqual(cuts[ordinal-1], name)
 
     def test_loads_overlap_only_in_the_first_wave(self):
         start = threading.Barrier(4, timeout=5)

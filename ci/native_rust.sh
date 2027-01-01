@@ -56,6 +56,7 @@ srpc() {
 proofs() {
     bash scripts/verify_native_sharding.sh
     bash scripts/verify_shard_host_core.sh
+    bash ci/upper.sh --extended-controls --cpus 4
 }
 audit() {
     cmake --build "$build" --target native_storage_source_audit

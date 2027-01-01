@@ -6,6 +6,7 @@ use super::{
 use crate::application::{self, receipt_key, HISTORY_KEY};
 use crate::history::{Retained, SavedHistory};
 use mako_storage_api::PersistentApplication;
+use raft_host::bootstrap_core::{self, Source};
 use raft_host::{Bootstrap, Founding, JournalBinding, JournalInspection, PlannedJournal};
 use std::{io, path::Path};
 use sto_rocksdb::{
@@ -128,7 +129,7 @@ impl Head {
             .map(|v| SavedHistory::decode(&v))
             .transpose()
             .map_err(corrupt)?;
-        if history.is_some() && position.index == 0 {
+        if !bootstrap_core::history_allowed(position.index, history.is_some()) {
             return Err(corrupt("history record without applied position"));
         }
         let history = history.unwrap_or_default();
@@ -572,12 +573,13 @@ pub(crate) fn inspect(
             "enrollment requires a completed database and journal",
         ));
     }
-    if !selected {
-        if existing || !(create || pending) || (!pending && record.is_some()) {
-            return Err(corrupt(
-                "journal authority has no matching Mako data; restore data and log together",
-            ));
-        }
+    let source = bootstrap_core::data_source(selected, pending, record.is_some(), create, existing);
+    if source == Source::Refuse {
+        return Err(corrupt(
+            "journal authority has no matching Mako data; restore data and log together",
+        ));
+    }
+    if source == Source::Prepare {
         JournalInspection::require_no_allocation(root).map_err(journal_error)?;
         if joining(mode) && path.join("CURRENT").try_exists().map_err(storage)? {
             return Err(Error::new(ErrorCode::Invalid, "new learner cannot adopt existing rows"));
@@ -645,31 +647,38 @@ pub(crate) fn inspect(
             "incomplete initial import needs its original source",
         ));
     }
-    match view.identity().map_err(data_error)? {
-        Some(saved) if saved == identity => {}
-        None if pending && !existing && head.position.index == 0 => {}
-        _ => return Err(corrupt("distributed schema identity mismatch")),
-    }
-    let journal = if existing {
-        let seed = view.initial_state_id().map_err(data_error)?;
-        let journal = inspect_pair(mode, placement, seed, &id, &bootstrap, head.position.index, Some(&data))?;
-        head.verify(&journal, owner, sync, identity, Some(&data), |i| {
-            receipt(view, i)
-        })?;
-        Some(Box::new(journal))
-    } else {
-        bootstrap
-            .require_new_journal(&id, head.position.index)
-            .map_err(journal_error)?;
-        if record.journal.is_some() {
-            return Err(corrupt("data without its journal authority"));
+    let saved = view.identity().map_err(data_error)?;
+    let journal = match bootstrap_core::journal_source(
+        existing,
+        pending,
+        head.position.index,
+        saved.as_deref(),
+        identity,
+    ) {
+        None => return Err(corrupt("distributed schema identity mismatch")),
+        Some(Source::Refuse) => return Err(corrupt("established or applied data without its journal authority")),
+        Some(Source::Inspect) => {
+            let seed = view.initial_state_id().map_err(data_error)?;
+            let journal = inspect_pair(mode, placement, seed, &id, &bootstrap, head.position.index, Some(&data))?;
+            head.verify(&journal, owner, sync, identity, Some(&data), |i| {
+                receipt(view, i)
+            })?;
+            Some(Box::new(journal))
         }
-        check_allocation(
-            mode,
-            view.initial_state_id().map_err(data_error)?,
-            &bootstrap,
-        )?;
-        None
+        Some(Source::Prepare) => {
+            bootstrap
+                .require_new_journal(&id, head.position.index)
+                .map_err(journal_error)?;
+            if record.journal.is_some() {
+                return Err(corrupt("data without its journal authority"));
+            }
+            check_allocation(
+                mode,
+                view.initial_state_id().map_err(data_error)?,
+                &bootstrap,
+            )?;
+            None
+        }
     };
     Ok(Open::Selected(data, journal))
 }

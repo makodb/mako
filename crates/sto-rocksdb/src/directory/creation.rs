@@ -92,16 +92,19 @@ impl Creation {
     /// Caller owns the controller lease, either through a Directory, an
     /// Inspection or a live Database.
     pub fn load(root: &Path) -> Result<Option<Self>> {
-        let marked = pending(root)?;
-        match metadata(&root.join("CREATED"))? {
-            Some(m) if !m.is_file() || marked => {
+        use crate::creation_core::{choose_record, RecordName};
+        let pending = pending(root)?;
+        let created = metadata(&root.join("CREATED"))?.map(|m| m.is_file());
+        let marked = match choose_record(pending, created) {
+            RecordName::Absent => return Ok(None),
+            RecordName::Adopting => true,
+            RecordName::Created => false,
+            RecordName::Conflict => {
                 return Err(Error::Corruption(
                     "conflicting database bootstrap state".into(),
                 ))
             }
-            None if !marked => return Ok(None),
-            _ => {}
-        }
+        };
         let (layout, record) = Self::read(root, marked)?;
         crate::database::check_format_version(&layout)?;
         Ok(Some(record))

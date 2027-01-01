@@ -4,6 +4,7 @@
 #![deny(unsafe_code)]
 mod checkpoint;
 mod command;
+mod creation_core;
 mod database;
 mod directory;
 mod disk_usage;

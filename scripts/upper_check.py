@@ -4,6 +4,9 @@
 Default wall deadline: 300s, including tool extraction and Cargo. --bootstrap
 only warms downloads/build products, never supplies a passing check. Logs and a
 JSON report live under $BUILD_DIR/upper/runs. No result is reused across runs.
+--extended-controls runs the extended crash-prefix mutations and both of their
+full original proofs, plus the smaller control roots on unmodified sources.
+It has the same deadline and separate diagnostics.
 """
 from pathlib import Path
 import argparse
@@ -102,6 +105,7 @@ def source_inputs():
     import upper_protocol_proof as core
     files.update(ROOT/p for p in core.ADAPTERS)
     files.add(core.RETENTION)
+    files.add(ROOT/core.CREATION_CORE)
     files.add(core.HISTORY_ROOT/'src/history_core.rs')
     files.add(core.HISTORY_ROOT/'src/lib.rs')
     files.add(core.HISTORY_ROOT/'Cargo.toml')
@@ -110,7 +114,7 @@ def source_inputs():
     files.update(ROOT/p for p in ('crates/Cargo.toml','crates/Cargo.lock','scripts/upper_check.py',
         'scripts/upper_protocol_proof.py','scripts/process_groups.py','scripts/check_sto_boundary.py','scripts/native_sharding_proof_sources.py',
         'scripts/shard_host_core_proof.py','scripts/shard_host_core_trusted.txt',
-        'tla/mako/scripts/verify_controls.py','ci/upper.sh'))
+        'tla/mako/scripts/verify_controls.py','ci/upper.sh','ci/native_rust.sh'))
     return {str(p.relative_to(ROOT)):hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(files)}
 
 
@@ -232,18 +236,12 @@ def schedule(steps, workers, stop):
             raise
 
 
-def verification_steps(workers, host, core, proof, scenarios):
+def verification_steps(workers, host, core, proof, scenarios, *, extended_controls=False):
     def positive(name, entry, minimum, threads=1):
         return Step(name, partial(proof, name, entry, minimum=minimum, threads=threads), threads)
 
     def negative(control, *, during_load=False):
         return Step(control.name, partial(control.check, proof), during_load=during_load)
-
-    # Start the full crate and its slowest controls first. Loading takes
-    # about 20 s for each, nearly the entire run of each sharding control.
-    # Once the solvers are busy, reserve three of four CPUs (six of eight).
-    threads = max(1, 3 * workers // 4)
-    yield positive('production-sharding', 'src/cluster/lib.rs', 1654, threads)
 
     # Every control still needs a semantic rejection and every original
     # still needs its full positive proof, in either completion order.
@@ -253,13 +251,38 @@ def verification_steps(workers, host, core, proof, scenarios):
     sources = {str(p.relative_to(ROOT)): p for p in (ROOT/'src/cluster').iterdir()}
     for path in ('crates/shard-host-core/src', 'crates/sto-core/src/protocol/verified', 'tla/mako/src'):
         sources[path] = ROOT/path
-    for name, filename, before, after, target in (native[0], native[8], *core.RANGE_BRIDGE_CONTROLS):
-        control = core.Control(name, filename, before, after, *target, 'src/cluster/lib.rs', sources)
+    sharding = [
+        core.Control(name, filename, before, after, *target, 'src/cluster/lib.rs', sources)
+        for name, filename, before, after, target in (native[0], native[8], *core.RANGE_BRIDGE_CONTROLS)
+    ]
+
+    if extended_controls:
+        # Repeat the full proof for each crash family. Also check every
+        # reduced module root against its unmodified production source.
+        yield positive('resumable-bootstrap', core.BOOTSTRAP_ENTRY, 38)
+        yield positive('raft-log-retention', core.RETENTION_ENTRY, 23)
+        crashes = [*core.controls(crash_prefix=True), *core.bootstrap_controls(crash_prefix=True)]
+        originals = {}
+        for control in (*sharding, *core.controls(), *core.bootstrap_controls(), *core.history_controls(), *crashes):
+            if control.module in core.CONTROL_IMPORTS:
+                originals.setdefault(control.module, control)
+        for module, control in originals.items():
+            yield Step('original-' + module, partial(control.check, proof, original=True))
+        yield from map(negative, crashes)
+        return
+
+    # Start the full crate and its slowest controls first. The controls
+    # load only the modules required by their selected functions.
+    # Once the solvers are busy, reserve three of four CPUs (six of eight).
+    threads = max(1, 3 * workers // 4)
+    yield positive('production-sharding', 'src/cluster/lib.rs', 1654, threads)
+
+    for control in sharding:
         yield negative(control, during_load=True)
 
     yield positive('distributed-sto-decisions', core.ENTRY, 167)
     yield Step('scenarios', scenarios)
-    yield positive('resumable-bootstrap', core.BOOTSTRAP_ENTRY, 23)
+    yield positive('resumable-bootstrap', core.BOOTSTRAP_ENTRY, 38)
     yield positive('storage-host-core', host.ENTRY, 40)
     yield from map(negative, core.controls())
     yield positive('historical-version-policy', core.HISTORY_ENTRY, 55)
@@ -278,7 +301,10 @@ def verification_steps(workers, host, core, proof, scenarios):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--bootstrap', action='store_true')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--bootstrap', action='store_true')
+    mode.add_argument('--extended-controls', action='store_true',
+                      help='extended job for crash-prefix controls and original modules')
     parser.add_argument('--cpus', type=int, default=os.environ.get('MAKO_UPPER_CPUS', '4'),
                         help='logical CPU budget for Cargo and Verus; default MAKO_UPPER_CPUS or 4')
     args = parser.parse_args()
@@ -301,7 +327,7 @@ def main():
     budget = 1800 if args.bootstrap else 300
     runs = BUILD/'upper/runs'; runs.mkdir(parents=True,exist_ok=True)
     output = Path(tempfile.mkdtemp(prefix=time.strftime('%Y%m%dT%H%M%S')+'-',dir=runs))
-    report = {'passed':False,'bootstrap':args.bootstrap,'cpu_affinity':cpus,
+    report = {'passed':False,'bootstrap':args.bootstrap,'extended_controls':args.extended_controls,'cpu_affinity':cpus,
               'requested_cpus':args.cpus,'workers':workers,'budget_seconds':budget,'stages':[]}
     print(f'upper: using {workers} logical CPUs; requested {args.cpus}', flush=True)
     env = {k:v for k,v in os.environ.items() if not k.startswith('MAKO_MTREE')}
@@ -367,7 +393,7 @@ def main():
         manifests=[('distributed-sto',sto_selection),('workspace',['--manifest-path','crates/Cargo.toml',*PACKAGES]),
                    ('sharding',['--manifest-path','src/cluster/Cargo.toml','--no-default-features','--features','protocol'])]
         suites = []
-        for name,selection in manifests:
+        for name,selection in ([] if args.extended_controls else manifests):
             report[name+'_dependencies'] = audit_dependencies(run, name, selection)
             targets = ['--lib', *[arg for target in sto_tests for arg in ('--test',target)]] if name == 'distributed-sto' else []
             artifacts=run(name+'-compile',['cargo','test','--locked',*selection,*targets,'--no-run','--message-format=json'])
@@ -403,13 +429,16 @@ def main():
         def proof(name, entry, cwd=ROOT, reject=False, module=None, function=None, minimum=1, threads=1):
             command = [verifier, '--sysroot', sysroot, '--crate-type=lib', '--edition=2021',
                        '--no-cheating', '--num-threads', str(threads), '--triggers-mode', 'silent', entry]
+            if module:
+                command += ['--verify-only-module', module]
             if reject:
-                command += ['--verify-only-module', module, '--verify-function', function]
+                command += ['--verify-function', function]
             result = run(name, command, cwd=cwd, expected=None)
             validate_proof(result, reject, minimum)
             print(SUMMARY.search(result.stdout)[0], flush=True)
 
-        schedule(verification_steps(workers, host, core, proof, scenarios), workers, run.stop)
+        steps = verification_steps(workers, host, core, proof, scenarios, extended_controls=args.extended_controls)
+        schedule(steps, workers, run.stop)
         if source_inputs()!=report['source_inputs']: raise RuntimeError('checked inputs changed during verification')
         if time.monotonic()-started>budget: raise TimeoutError('upper wall deadline exceeded')
         report['passed']=True

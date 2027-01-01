@@ -1,5 +1,5 @@
 import unittest
-from select_gates import select
+from select_gates import BOOTSTRAP, CONTROL_SOURCES, select
 
 class Selection(unittest.TestCase):
     def test_upper_change_does_not_run_components(self):
@@ -30,7 +30,17 @@ class Selection(unittest.TestCase):
         for path in ('crates/mako-runtime/src/gateway_protocol.rs', 'crates/mako-runtime/tests/support/gateway_contract.rs'):
             self.assertEqual({k for k,v in select([path]).items() if v}, {'upper','replication','integration'})
         for path in ('src/deptran/raft/core/src/retention.rs', 'src/deptran/raft/core/src/lib.rs'):
-            self.assertEqual({k for k,v in select([path]).items() if v}, {'upper','replication','integration','raft_proofs'})
+            self.assertEqual({k for k,v in select([path]).items() if v}, {'upper','extended','replication','integration','raft_proofs'})
+    def test_bootstrap_publication_keeps_its_component_jobs(self):
+        for path in ('crates/mako-runtime/src/log_ownership.rs', 'crates/sto-rocksdb/src/directory.rs',
+                     'crates/sto-rocksdb/src/creation_core.rs', 'crates/sto-rocksdb/src/directory/creation.rs',
+                     'crates/raft-host/src/durable.rs', 'crates/raft-host/src/bootstrap_core.rs',
+                     'crates/raft-host/verification/bootstrap_prefix.rs', 'src/deptran/raft/store/src/journal.rs'):
+            jobs = {'upper', 'extended', 'replication', 'integration'}
+            if 'raft/' in path or 'raft-host/' in path:
+                jobs.add('raft_proofs')
+            self.assertEqual({k for k,v in select([path]).items() if v}, jobs, path)
+
     def test_shared_clock_and_occ_contract_check_both_storage_adapters(self):
         for path in ('crates/sto-core/src/clock/mod.rs', 'crates/sto-core/src/object.rs'):
             result=select([path])
@@ -41,9 +51,13 @@ class Selection(unittest.TestCase):
                              {'replication','integration','raft_proofs'})
         for path in ('scripts/raft_membership_proof.py','scripts/verus/verified_functions.txt'):
             self.assertEqual({k for k,v in select([path]).items() if v}, {'raft_proofs'})
-    def test_shared_proof_tools_select_both_gates(self):
+    def test_shared_proof_tools_select_all_proof_gates(self):
         for path in ('scripts/upper_check.py', 'scripts/upper_protocol_proof.py'):
-            self.assertEqual({k for k,v in select([path]).items() if v}, {'upper','raft_proofs'})
+            self.assertEqual({k for k,v in select([path]).items() if v}, {'upper','extended','raft_proofs'})
+        for path in (*BOOTSTRAP, *CONTROL_SOURCES, 'ci/upper.sh', 'ci/native_rust.sh',
+                     'src/cluster/epoch_admission.rs', 'crates/sto-core/src/protocol/verified/sessions.rs'):
+            gates = select([path])
+            self.assertTrue(gates['upper'] and gates['extended'], path)
     def test_unknown_build_change_selects_all(self):
         self.assertTrue(all(select(['Cargo-new-config.toml']).values()))
     def test_scheduled_and_manual_select_all(self):

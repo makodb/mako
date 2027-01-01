@@ -190,6 +190,112 @@ fn check_record(s: Disk) -> (ok: bool)
     }
 }
 
+/// A private tree never supplies a reader. Once the canonical name appears,
+/// validation must succeed there. No fallback to a staged copy is permitted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source { Prepare, Inspect, Refuse }
+
+pub open spec fn selection(visible: bool, permitted: bool, dependent: bool) -> Source {
+    if visible { Source::Inspect }
+    else if permitted && !dependent { Source::Prepare }
+    else { Source::Refuse }
+}
+
+fn publication(visible: bool, permitted: bool, dependent: bool) -> (source: Source)
+    ensures
+        source == selection(visible, permitted, dependent),
+        source == Source::Inspect <==> visible,
+        source == Source::Prepare <==> !visible && permitted && !dependent,
+{
+    if visible { return Source::Inspect; }
+    if dependent || !permitted { return Source::Refuse; }
+    Source::Prepare
+}
+
+pub open spec fn data_selection(selected: bool, pending: bool, recorded: bool,
+                                create: bool, log: bool) -> Source {
+    selection(selected, pending || (create && !recorded), log)
+}
+
+/// A surviving ADOPTING authorizes continuation without create. A sealed
+/// record or a log already depends on CURRENT and prevents starting over.
+pub fn data_source(selected: bool, pending: bool, recorded: bool, create: bool, log: bool)
+    -> (source: Source)
+    ensures
+        source == data_selection(selected, pending, recorded, create, log),
+        source == Source::Prepare ==> !selected && !log && (pending || (create && !recorded)),
+{
+    publication(selected, pending || (create && !recorded), log)
+}
+
+/// None diagnoses a schema mismatch. Only a still unbound schema at zero
+/// may be filled in. Preparing a journal also requires decide's ID and pin
+/// checks and the separate check of any surviving founder allocation.
+pub fn journal_source(log: bool, pending: bool, applied: u64, saved: Option<&[u8]>, expected: &[u8])
+    -> (result: Option<Source>)
+    ensures
+        result == schema_selection(log, pending, applied, saved, expected),
+        result == Some(Source::Inspect) ==> log && saved is Some && saved.unwrap()@ == expected@,
+        result == Some(Source::Prepare) ==> !log && pending && applied == 0,
+{
+    let source = publication(log, pending, applied != 0);
+    match saved {
+        Some(bytes) => if !same_id(bytes, expected) { return None; },
+        None => if !matches!(source, Source::Prepare) { return None; },
+    }
+    Some(source)
+}
+
+pub open spec fn schema_selection(log: bool, pending: bool, applied: u64,
+                                  saved: Option<&[u8]>, expected: &[u8]) -> Option<Source> {
+    let valid = match saved {
+        Some(bytes) => bytes@ == expected@,
+        None => pending && !log && applied == 0,
+    };
+    if valid { Some(selection(log, pending, applied != 0)) } else { None }
+}
+
+pub open spec fn valid_history(applied: u64, saved: bool) -> bool {
+    applied == 0 ==> !saved
+}
+
+pub fn history_allowed(applied: u64, saved: bool) -> (ok: bool)
+    ensures ok <==> valid_history(applied, saved),
+{
+    !saved || applied != 0
+}
+
+/// Before the journal rename only the original founder may resume a
+/// reservation. Afterwards the durable header fixes the group, even if
+/// this caller presents a different initial roster.
+pub fn allocation_owner(id: u64, header: Option<u64>, founder: bool) -> (ok: bool)
+    ensures ok <==> owns_allocation(id, header, founder),
+{
+    match header {
+        Some(group) => group == id,
+        None => founder,
+    }
+}
+
+pub open spec fn owns_allocation(id: u64, header: Option<u64>, founder: bool) -> bool {
+    (header is Some && header.unwrap() == id) || (header is None && founder)
+}
+
+pub open spec fn reservation_matches(reserved: Option<u64>, group: u64) -> bool {
+    reserved is None || reserved == Some(group)
+}
+
+/// Without a journal the creation record is the authority for the group.
+/// A valid founder reservation for another creation cannot replace it.
+pub fn check_reservation(reserved: Option<u64>, group: u64) -> (ok: bool)
+    ensures ok <==> reservation_matches(reserved, group),
+{
+    match reserved {
+        Some(id) => id == group,
+        None => true,
+    }
+}
+
 /// Read-only decision. Fresh data needs explicit permission. Once a record
 /// survives, a matching restart can continue with create disabled.
 pub fn decide(s: Disk) -> (step: Step)

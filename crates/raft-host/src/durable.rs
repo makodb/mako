@@ -492,11 +492,15 @@ impl NewGroup {
         let mut bytes = [0; 40];
         fs::File::open(&path)?.read_exact(&mut bytes)?;
         let id = u64::from_be_bytes(bytes[..8].try_into().unwrap());
+        let founder = cfg.peers.len() == 1 && cfg.peers[0].id == cfg.node;
+        let mismatch = || invalid("pending founder allocation has a different group or role");
+        if !crate::bootstrap_core::allocation_owner(id, selected.map(|h| h.group), founder) {
+            return Err(mismatch());
+        }
         let setting = match selected {
-            Some(header) if header.group == id => header.founder.clone(),
-            None if cfg.peers.len() == 1 && cfg.peers[0].id == cfg.node => Some(Founder::setting(cfg)),
-            _ => None,
-        }.ok_or_else(|| invalid("pending founder allocation has a different group or role"))?;
+            Some(header) => header.founder.clone().ok_or_else(mismatch)?,
+            None => Founder::setting(cfg),
+        };
         if id == 0 || Self::record(id, &setting, cfg, database)? != bytes {
             return Err(invalid("pending founder allocation does not match this bootstrap"));
         }
