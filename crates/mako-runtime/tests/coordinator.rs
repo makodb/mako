@@ -1,4 +1,8 @@
 #![cfg(feature = "native-storage")]
+#[path = "support/test_store.rs"]
+mod test_store;
+use test_store::TestStore;
+
 use mako_runtime::{
     client::{Client, Target},
     receiver::RunningShard,
@@ -25,13 +29,13 @@ fn target(owner: u32) -> Target {
         },
     }
 }
-fn store(owner: u32) -> Arc<Store> {
+fn store(owner: u32) -> TestStore {
     let store = Store::new(owner, false, Arc::new(MemoryLog::new(owner))).unwrap();
     let mut loader = store.database.worker().unwrap();
     store
         .open(&mut loader, target(owner).access.table, 1)
         .unwrap();
-    store
+    TestStore(store)
 }
 
 #[test]
@@ -87,7 +91,7 @@ fn native_coordinator_commits_across_shards_and_releases_remote_body_errors() {
     let cut = remote.epochs.cut().unwrap();
     assert!(remote.epochs.drained(cut).unwrap());
     client
-        .run(local, &mut worker, |tx| {
+        .run(local.clone(), &mut worker, |tx| {
             assert_eq!(
                 tx.get(&target(0), b"a")?.as_deref(),
                 Some(b"local".as_slice())
@@ -107,7 +111,7 @@ fn ignoring_a_remote_operation_error_cannot_commit_a_partial_local_body() {
     let remote = store(1);
     let network = Arc::new(Network::default());
     let endpoint = address();
-    let _receiver = RunningShard::start(remote, network.clone(), &endpoint, 2, 1, 8).unwrap();
+    let _receiver = RunningShard::start(remote.clone(), network.clone(), &endpoint, 2, 1, 8).unwrap();
     let mut client = Client::new(
         network,
         BTreeMap::from([(1, endpoint)]),
@@ -125,7 +129,7 @@ fn ignoring_a_remote_operation_error_cannot_commit_a_partial_local_body() {
     assert!(tx.get(&missing, b"key").is_err());
     assert!(tx.commit().is_err());
     client
-        .run(local, &mut worker, |tx| {
+        .run(local.clone(), &mut worker, |tx| {
             assert_eq!(tx.get(&target(0), b"key")?, None);
             Ok(())
         })
@@ -237,7 +241,7 @@ fn global_lock_barrier_rejects_point_absence_and_scan_write_skew() {
         let servers: Vec<_> = stores
             .iter()
             .map(|store| {
-                RunningShard::start(store.clone(), network.clone(), &mako_test_ports::address(), 2, 2, 16)
+                RunningShard::start(Arc::clone(store), network.clone(), &mako_test_ports::address(), 2, 2, 16)
                     .unwrap()
             })
             .collect();
@@ -379,7 +383,7 @@ fn a_busy_discovery_health_snapshot_does_not_refuse_an_authoritative_completion(
         // The blocking health/admission checks remain successful. A nonblocking
         // discovery probe can report false simply because apply owns its mutex.
     }
-    let local = Store::new(0, false, Arc::new(Log(MemoryLog::new(0)))).unwrap();
+    let local = TestStore(Store::new(0, false, Arc::new(Log(MemoryLog::new(0)))).unwrap());
     let mut worker = local.database.worker().unwrap();
     local.open(&mut worker, target(0).access.table, 1).unwrap();
     let mut client = Client::new(
@@ -396,7 +400,7 @@ fn a_busy_discovery_health_snapshot_does_not_refuse_an_authoritative_completion(
         })
         .unwrap();
     client
-        .run(local, &mut worker, |tx| {
+        .run(local.clone(), &mut worker, |tx| {
             assert_eq!(
                 tx.get(&target(0), b"key")?.as_deref(),
                 Some(b"committed".as_slice())
@@ -487,7 +491,7 @@ fn check_scan_retry(lost_releases: usize) {
     let local = store(0);
     let remote = store(1);
     let network = Arc::new(Network::default());
-    let server = RunningShard::start(remote, network.clone(), &mako_test_ports::address(), 2, 2, 16).unwrap();
+    let server = RunningShard::start(remote.clone(), network.clone(), &mako_test_ports::address(), 2, 2, 16).unwrap();
     let destination = server.address().to_owned();
     let history = Arc::new(std::sync::Mutex::new(Vec::new()));
     let attempts = history.clone();

@@ -761,10 +761,16 @@ impl LocalHost {
     }
     pub fn shutdown(&self) {
         self.1.stop();
+        // A manual checkpoint can still own publication with the disk
+        // unlocked. Wait for it or a handoff before closing the writer.
+        let _checkpoint = self.0.checkpoint.lock();
         if let Some(host) = self.raft() {
             return host.shutdown();
         }
-        let _gate = self.0.disk.lock();
+        let mut disk = self.0.disk.lock();
+        if disk.is_none() {
+            return;
+        }
         let result = self.0.finish_local();
         let mut status = self.0.status.write();
         status.is_leader = false;
@@ -772,6 +778,10 @@ impl LocalHost {
             status.failure = Some(error.to_string());
         }
         status.failure.get_or_insert("local log closed".into());
+        drop(status);
+        // Dropping the journal joins any outstanding RocksDB rotation
+        // before releasing its lease, even if the caller keeps the host.
+        disk.take();
     }
 }
 

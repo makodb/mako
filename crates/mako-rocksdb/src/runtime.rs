@@ -363,6 +363,7 @@ impl Native {
             owner,
             config,
             lanes: Mutex::new(lanes),
+            timed_out_reads: Mutex::default(),
             session: client::ClientSession::default(),
             recovered_term: Mutex::new(None),
             replica_peers,
@@ -407,6 +408,7 @@ struct Shared {
     owner: Owner,
     config: Config,
     lanes: Mutex<Lanes>,
+    timed_out_reads: Mutex<Vec<JoinHandle<()>>>,
     session: client::ClientSession,
     recovered_term: Mutex<Option<u64>>,
     replica_peers: Vec<ReplicaPeer>,
@@ -427,6 +429,14 @@ impl Drop for Shared {
     }
 }
 impl Shared {
+    fn finish_read_later(&self, thread: JoinHandle<()>) {
+        let mut reads = self.timed_out_reads.lock().expect("read cleanup");
+        // Keep only workers that can still own the database. A slow read
+        // must not make another caller wait past its deadline.
+        reads.retain(|read| !read.is_finished());
+        reads.push(thread);
+    }
+
     fn start_lane(&self, mode: &Mode) -> Result<Option<usize>> {
         // Count arrivals before waiting for the journal handoff. Leave the
         // actual slots free for recovery to reserve any unresolved streams.
@@ -566,6 +576,16 @@ impl Drop for NodeOwner {
     }
 }
 struct Native(Arc<Shared>);
+impl Drop for Native {
+    fn drop(&mut self) {
+        // The last backend handle must wait here. A timed-out worker owns
+        // Shared itself, so waiting in Shared::drop could mean joining itself.
+        let reads = std::mem::take(&mut *self.0.timed_out_reads.lock().expect("read cleanup"));
+        for read in reads {
+            let _ = read.join();
+        }
+    }
+}
 impl Backend for Native {
     fn set_promotion_limits(&self, limits: PromotionLimits) -> Result<()> {
         if matches!(self.0.owner, Owner::Group(_)) {
@@ -933,7 +953,10 @@ impl Native {
                 send,
                 thread: Some(thread),
             })),
-            None if matches!(mode, Mode::Read(_)) => Err(Error::read_interrupted()),
+            None if matches!(mode, Mode::Read(_)) => {
+                self.0.finish_read_later(thread);
+                Err(Error::read_interrupted())
+            }
             failure => {
                 drop(send);
                 let _ = thread.join();
@@ -1014,6 +1037,7 @@ impl NativeSession {
             // On a timeout, dropping the sender asks the worker to abort.
             // It owns the read slot through cleanup, even after we return.
             if self.mode.expired() {
+                self.shared.finish_read_later(thread);
                 return Err(Error::read_interrupted());
             }
             if thread.join().is_err() {
@@ -1394,18 +1418,7 @@ mod tests {
             },
         );
         let (owner, node) = NodeOwner::start(config.clone()).unwrap();
-        let db = Native(Arc::new(Shared {
-            node,
-            owner: Owner::Standalone(owner),
-            config,
-            lanes: Mutex::new(Lanes {
-                slots: vec![Lane::Free],
-                waiting: 0,
-            }),
-            session: client::ClientSession::default(),
-            recovered_term: Mutex::new(None),
-            replica_peers: peers,
-        }));
+        let db = Arc::new(Native::new(Owner::Standalone(owner), node, config, peers));
         let deadline = Instant::now() + TIMEOUT;
         while !db.ready() {
             assert!(Instant::now() < deadline);
@@ -1432,7 +1445,7 @@ mod tests {
         };
         let (send, recv) = mpsc::channel();
         let mut replies = Vec::new();
-        let public = DB::from_backend(Arc::new(Native(db.0.clone()))).unwrap();
+        let public = DB::from_backend(db.clone()).unwrap();
         thread::scope(|scope| {
             db.0.node
                 .store

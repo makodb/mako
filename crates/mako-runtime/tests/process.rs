@@ -1,4 +1,8 @@
 #![cfg(feature = "native-storage")]
+#[path = "support/test_store.rs"]
+mod test_store;
+use test_store::TestStore;
+
 use mako_runtime::{
     client::Client,
     gateway_client::GatewayClient,
@@ -264,7 +268,7 @@ fn separate_process_clocks_commit_and_abort_through_native_srpc() {
             .put(target(1), b"ahead", &index.to_be_bytes())
             .unwrap();
     }
-    let store = Store::new(0, false, Arc::new(MemoryLog::new(0))).unwrap();
+    let store = TestStore(Store::new(0, false, Arc::new(MemoryLog::new(0))).unwrap());
     let mut worker = store.database.worker().unwrap();
     store.open(&mut worker, target(0).access.table, 1).unwrap();
     let mut client = Client::new(
@@ -320,7 +324,7 @@ fn separate_process_clocks_commit_and_abort_through_native_srpc() {
     });
     assert_eq!(failed.unwrap_err().code, ErrorCode::Invalid);
     client
-        .run(store, &mut worker, |tx| {
+        .run(store.clone(), &mut worker, |tx| {
             assert_eq!(
                 tx.get(&target(0), b"local")?.as_deref(),
                 Some(b"committed".as_slice())

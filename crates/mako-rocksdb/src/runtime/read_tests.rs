@@ -376,7 +376,31 @@ fn a_read_deadline_covers_waiting_for_stream_recovery() {
     }
     server.db.put(b"a", b"next").unwrap();
     assert!(server.db.pending_transactions().is_empty());
-    drop(servers);
+
+    // An expired caller can leave recovery behind, but the last DB handle
+    // must wait for it before returning the directory to the next opener.
+    let shared = native.0.clone();
+    let mut config = shared.config.clone();
+    config.persistence.as_mut().unwrap().create = false;
+    let stalled = shared.recovered_term.lock().unwrap();
+    let error = native.begin_read(Instant::now()).err().unwrap();
+    assert_eq!(error.kind(), ErrorKind::TryAgain);
+    assert_eq!(shared.lanes.lock().unwrap().waiting, 1);
+    let (closed, wait) = mpsc::channel();
+    let closer = thread::spawn(move || {
+        drop(servers);
+        closed.send(()).unwrap();
+    });
+    assert!(matches!(
+        wait.recv_timeout(Duration::from_millis(50)),
+        Err(mpsc::RecvTimeoutError::Timeout)
+    ));
+    drop(stalled);
+    drop(shared);
+    closer.join().unwrap();
+    let reopened = DB::open_config(config).unwrap();
+    assert_eq!(reopened.get(b"a").unwrap(), Some(b"next".to_vec()));
+    drop(reopened);
     std::fs::remove_dir_all(root).unwrap();
 }
 

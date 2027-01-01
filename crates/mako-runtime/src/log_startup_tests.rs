@@ -5,6 +5,7 @@ use crate::{
     migration::{Kind, TableSpec},
     receiver::RunningShard,
     rpc::Network,
+    storage::test_store::TestStore,
 };
 use mako_storage_api as api;
 use std::{cell::Cell, net::TcpListener, thread};
@@ -290,7 +291,7 @@ fn durable_decision_without_registration_is_corruption_only_on_replay() {
             schema(),
             b"rows".to_vec(),
         )?;
-        Ok::<_, Error>((store, log))
+        Ok::<_, Error>((TestStore(store), log))
     };
     let record = Record::Decide {
         transaction: crate::application::tests::transaction(),
@@ -901,7 +902,7 @@ fn a_history_drain_does_not_announce_a_change_of_journal_owner() {
 fn the_idle_collector_sees_rows_waiting_for_materialization() {
     let dir = tempfile::tempdir().unwrap();
     let log = Log::<Mode>::new(Duration::from_secs(5)).unwrap();
-    let store = Store::new(0, false, log.clone()).unwrap();
+    let store = TestStore(Store::new(0, false, log.clone()).unwrap());
     store.history.configure(
         crate::history::Scope::Single,
         wire::HistoryOptions {
@@ -1038,8 +1039,15 @@ fn failed_timer_start_releases_the_listener_and_both_leases() {
     let data = node.store.database.persistent().unwrap();
     assert!(!data.bootstrap_pending().unwrap());
     assert_eq!(data.position().unwrap().index, 1);
+    node.store.log.checkpoint().unwrap();
     node.shutdown();
     drop(TcpListener::bind(address).unwrap());
+    // The retained node still owns its data, but shutdown must have
+    // joined replay and closed the journal, including checkpoint rotation.
+    let binding = node.store.local.get().unwrap().binding.get().unwrap();
+    assert!(binding.state.replay.thread.lock().is_none());
+    let lease = std::fs::File::open(dir.path().join(".log.lock")).unwrap();
+    lease.try_lock().unwrap();
 }
 
 #[test]
@@ -1337,6 +1345,7 @@ fn empty_learner_can_keep_the_callers_loader_attached() {
         mako_storage_masstree::database().unwrap(),
     )
     .unwrap();
+    let store = TestStore(store);
     // A loader can still be attached after preparing the tables. It owns
     // the only worker slot on this thread, just as for a founding server.
     let mut worker = store.database.worker().unwrap();

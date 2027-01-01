@@ -1,4 +1,8 @@
 #![cfg(feature = "native-storage")]
+#[path = "support/test_store.rs"]
+mod test_store;
+use test_store::TestStore;
+
 use mako_runtime::{
     receiver::RunningShard,
     rpc::Network,
@@ -27,9 +31,10 @@ fn access() -> Access {
         route: None,
     }
 }
-fn provision(store: &Store) {
+fn provision(store: Arc<Store>) -> TestStore {
     let mut worker = store.database.worker().unwrap();
     store.open(&mut worker, access().table, 1).unwrap();
+    TestStore(store)
 }
 struct Peer {
     network: Arc<Network>,
@@ -189,7 +194,7 @@ fn read() -> Action {
 #[test]
 fn validate_read_requires_the_locked_unmodified_attempt_and_its_time() {
     let store = Store::new(0, false, Arc::new(MemoryLog::new(0))).unwrap();
-    provision(&store);
+    let store = provision(store);
     let network = Arc::new(Network::default());
     let server =
         RunningShard::start(store.clone(), network.clone(), &mako_test_ports::address(), 1, 1, 8).unwrap();
@@ -235,7 +240,7 @@ fn validate_read_requires_the_locked_unmodified_attempt_and_its_time() {
 #[test]
 fn prepared_participant_commits_once_and_old_decision_cannot_touch_a_new_attempt() {
     let store = Store::new(0, false, Arc::new(MemoryLog::new(0))).unwrap();
-    provision(&store);
+    let store = provision(store);
     let network = Arc::new(Network::default());
     let server =
         RunningShard::start(store.clone(), network.clone(), &mako_test_ports::address(), 1, 1, 8).unwrap();
@@ -353,7 +358,7 @@ impl Journal for FaultJournal {
 fn a_worker_may_finish_its_transaction_while_a_new_leader_recovers_it() {
     let log = Arc::new(FaultJournal::new(false, false));
     let store = Store::new(0, false, log.clone()).unwrap();
-    provision(&store);
+    let store = provision(store);
     let network = Arc::new(Network::default());
     let server =
         RunningShard::start(store.clone(), network.clone(), &mako_test_ports::address(), 1, 1, 8).unwrap();
@@ -394,7 +399,7 @@ fn a_worker_may_finish_its_transaction_while_a_new_leader_recovers_it() {
 fn prepared_work_survives_listener_teardown_and_recovers_saved_commit_without_abort() {
     let log = Arc::new(FaultJournal::new(true, false));
     let store = Store::new(0, false, log.clone()).unwrap();
-    provision(&store);
+    let store = provision(store);
     let network = Arc::new(Network::default());
     let server =
         RunningShard::start(store.clone(), network.clone(), &mako_test_ports::address(), 1, 1, 8).unwrap();
@@ -441,7 +446,7 @@ fn prepared_work_survives_listener_teardown_and_recovers_saved_commit_without_ab
 #[test]
 fn frozen_prepare_rejects_new_writes_terms_and_changed_intent_and_retains_migration_pin() {
     let store = Store::new(0, false, Arc::new(MemoryLog::new(0))).unwrap();
-    provision(&store);
+    let store = provision(store);
     let network = Arc::new(Network::default());
     let server =
         RunningShard::start(store.clone(), network.clone(), &mako_test_ports::address(), 1, 1, 8).unwrap();
@@ -493,9 +498,9 @@ fn frozen_prepare_rejects_new_writes_terms_and_changed_intent_and_retains_migrat
 #[test]
 fn new_attempt_cannot_steal_execution_and_delayed_abort_cannot_cancel_its_successor() {
     let store = Store::new(0, false, Arc::new(MemoryLog::new(0))).unwrap();
-    provision(&store);
+    let store = provision(store);
     let network = Arc::new(Network::default());
-    let server = RunningShard::start(store, network.clone(), &mako_test_ports::address(), 1, 1, 8).unwrap();
+    let server = RunningShard::start(store.clone(), network.clone(), &mako_test_ports::address(), 1, 1, 8).unwrap();
     let peer = Peer::new(network, server.address());
     peer.ordinary(1, 1, write(b"old")).unwrap();
     assert_eq!(
@@ -512,7 +517,7 @@ fn new_attempt_cannot_steal_execution_and_delayed_abort_cannot_cancel_its_succes
 }
 
 #[cfg(feature = "replication")]
-fn persistent_store(directory: &std::path::Path) -> Arc<Store> {
+fn persistent_store(directory: &std::path::Path) -> TestStore {
     use mako_runtime::{
         log::LocalLog,
         migration::{Kind, Schema, TableSpec},
@@ -531,7 +536,7 @@ fn persistent_store(directory: &std::path::Path) -> Arc<Store> {
     .unwrap();
     let log = LocalLog::new(Duration::from_secs(5)).unwrap();
     let store = Store::new(0, false, log.clone()).unwrap();
-    provision(&store);
+    let store = provision(store);
     let log_path = directory.join("log");
     log.start_engine(
         raft_host::LocalConfig {
@@ -636,7 +641,7 @@ fn client_resolves_a_saved_commit_without_repeating_body_or_leaking_migration_pi
     use mako_runtime::client::Client;
     let log = Arc::new(FaultJournal::new(true, false));
     let store = Store::new(0, false, log.clone()).unwrap();
-    provision(&store);
+    let store = provision(store);
     let mut worker = store.database.worker().unwrap();
     let mut client = Client::new(
         Arc::new(Network::default()),
@@ -665,7 +670,7 @@ fn client_resolves_a_saved_commit_without_repeating_body_or_leaking_migration_pi
     assert!(store.epochs.drained(cut).unwrap());
     assert_eq!(client.resolve(store.clone(), id).unwrap(), Outcome::Commit);
     client
-        .run(store, &mut worker, |tx| {
+        .run(store.clone(), &mut worker, |tx| {
             assert_eq!(
                 tx.get(&target, b"key")?.as_deref(),
                 Some(b"only once".as_slice())
@@ -679,7 +684,7 @@ fn client_resolves_a_saved_commit_without_repeating_body_or_leaking_migration_pi
 fn prepared_worker_panic_fences_admission_and_preserves_decision_and_migration_pin() {
     let log = Arc::new(FaultJournal::new(false, true));
     let store = Store::new(0, false, log.clone()).unwrap();
-    provision(&store);
+    let store = provision(store);
     let network = Arc::new(Network::default());
     let server =
         RunningShard::start(store.clone(), network.clone(), &mako_test_ports::address(), 1, 2, 8).unwrap();
@@ -754,12 +759,12 @@ fn shard_removal_preserves_a_prepared_vote_and_completes_its_saved_commit() {
     .unwrap();
     schema.install().unwrap();
     let store = Store::new(0, true, Arc::new(MemoryLog::new(0))).unwrap();
-    provision(&store);
+    let store = provision(store);
     let network = Arc::new(Network::default());
     let server =
         RunningShard::start(store.clone(), network.clone(), &mako_test_ports::address(), 2, 1, 8).unwrap();
     let other = Store::new(1, true, Arc::new(MemoryLog::new(1))).unwrap();
-    provision(&other);
+    let other = provision(other);
     let other_server =
         RunningShard::start(other.clone(), network.clone(), &mako_test_ports::address(), 2, 1, 8).unwrap();
     let endpoints = BTreeMap::from([
@@ -784,7 +789,7 @@ fn shard_removal_preserves_a_prepared_vote_and_completes_its_saved_commit() {
     )
     .unwrap();
     let other_host = RunningMigration::start(
-        other,
+        other.clone(),
         schema,
         network.clone(),
         endpoints,
@@ -890,7 +895,7 @@ fn shard_removal_preserves_a_prepared_vote_and_completes_its_saved_commit() {
 fn historical_participant_rejects_writes_and_two_phase_prepare() {
     let log = Arc::new(FaultJournal::new(false, false));
     let store = Store::new(0, false, log.clone()).unwrap();
-    provision(&store);
+    let store = provision(store);
     let network = Arc::new(Network::default());
     let server =
         RunningShard::start(store.clone(), network.clone(), &mako_test_ports::address(), 1, 1, 8).unwrap();

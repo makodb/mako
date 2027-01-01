@@ -1,4 +1,8 @@
 #![cfg(all(feature = "native-storage",feature="logging"))]
+#[path = "support/test_store.rs"]
+mod test_store;
+use test_store::TestStore;
+
 use mako_runtime::{
     client::Client,
     migration::{Kind, RunningMigration, Schema, TableSpec},
@@ -115,6 +119,8 @@ fn migration_case(rocks_source: bool, rocks_destination: bool) {
         database(1, rocks_destination),
     )
     .unwrap();
+    let source = TestStore(source);
+    let target = TestStore(target);
     let raw = TableKey {
         table: 101,
         warehouse: 0,
@@ -321,7 +327,7 @@ fn migration_case(rocks_source: bool, rocks_destination: bool) {
         )
         .unwrap();
     client
-        .run(source, &mut worker, |tx| {
+        .run(source.clone(), &mut worker, |tx| {
             assert_eq!(tx.get(&item, b"item")?, None);
             Ok(())
         })
@@ -352,7 +358,7 @@ fn failed_cold_start_leaves_only_owned_weak_callback_anchors() {
     schema.install().unwrap();
     // The existing runtime forbids live migration with replication replay.
     runtime().replication_replay(true).unwrap();
-    let store = Store::new(0, true, Arc::new(MemoryLog::new(0))).unwrap();
+    let store = TestStore(Store::new(0, true, Arc::new(MemoryLog::new(0))).unwrap());
     let network = Arc::new(Network::default());
     let server=RunningShard::start(store.clone(),network.clone(),&mako_test_ports::address(),1,1,8).unwrap();
     let endpoints=BTreeMap::from([(0,server.address().to_owned())]);
@@ -394,8 +400,8 @@ fn paged_scans_preserve_binary_cursors_order_and_limits_across_migrated_ranges()
     )
     .unwrap();
     schema.install().unwrap();
-    let source = Store::new(0, true, Arc::new(MemoryLog::new(0))).unwrap();
-    let destination = Store::new(1, true, Arc::new(MemoryLog::new(1))).unwrap();
+    let source = TestStore(Store::new(0, true, Arc::new(MemoryLog::new(0))).unwrap());
+    let destination = TestStore(Store::new(1, true, Arc::new(MemoryLog::new(1))).unwrap());
     let key = TableKey {
         table: 250,
         warehouse: 0,
@@ -448,7 +454,7 @@ fn paged_scans_preserve_binary_cursors_order_and_limits_across_migrated_ranges()
     )
     .unwrap();
     let host1 = RunningMigration::start(
-        destination,
+        destination.clone(),
         schema.clone(),
         network.clone(),
         endpoints.clone(),
@@ -533,7 +539,7 @@ fn paged_scans_preserve_binary_cursors_order_and_limits_across_migrated_ranges()
         })
         .unwrap();
     client
-        .run(source, &mut worker, |tx| {
+        .run(source.clone(), &mut worker, |tx| {
             let rows = tx.scan_routed(
                 &schema,
                 key,

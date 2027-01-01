@@ -94,6 +94,7 @@ fn stored_table(schema: &Schema, id: u16) -> Result<wire::TableKey> {
 }
 
 enum ReplayWork {
+    Stop,
     ResetAccelerator(mpsc::SyncSender<Result<()>>),
     Tables(Vec<u16>, mpsc::SyncSender<Result<()>>),
     Apply(Vec<redo::Row>, mpsc::SyncSender<Result<()>>),
@@ -104,8 +105,8 @@ enum ReplayWork {
     ),
 }
 struct Replay {
-    sender: Option<mpsc::SyncSender<ReplayWork>>,
-    thread: Option<JoinHandle<()>>,
+    sender: mpsc::SyncSender<ReplayWork>,
+    thread: Mutex<Option<JoinHandle<()>>>,
 }
 impl Replay {
     fn start(store: &Arc<Store>, schema: Arc<Schema>) -> Result<Self> {
@@ -128,6 +129,7 @@ impl Replay {
                 let _ = ready.send(Ok(()));
                 while let Ok(work) = recv.recv() {
                     let (rows, reply) = match work {
+                        ReplayWork::Stop => break,
                         ReplayWork::ResetAccelerator(reply) => {
                             let result = weak
                                 .upgrade()
@@ -205,14 +207,11 @@ impl Replay {
                 }
             })
             .map_err(storage)?;
-        let mut replay = Self {
-            sender: Some(send),
-            thread: Some(thread),
+        let replay = Self {
+            sender: send,
+            thread: Mutex::new(Some(thread)),
         };
-        if let Err(error) = started.recv().map_err(storage)? {
-            replay.sender.take();
-            return Err(error);
-        }
+        started.recv().map_err(storage)??;
         Ok(replay)
     }
     fn tables(&self, ids: Vec<u16>) -> Result<()> {
@@ -221,8 +220,6 @@ impl Replay {
         }
         let (send, receive) = mpsc::sync_channel(1);
         self.sender
-            .as_ref()
-            .expect("live replay")
             .send(ReplayWork::Tables(ids, send))
             .map_err(storage)?;
         receive.recv().map_err(storage)?
@@ -230,8 +227,6 @@ impl Replay {
     fn reset_accelerator(&self) -> Result<()> {
         let (send, receive) = mpsc::sync_channel(1);
         self.sender
-            .as_ref()
-            .expect("live replay")
             .send(ReplayWork::ResetAccelerator(send))
             .map_err(storage)?;
         receive.recv().map_err(storage)?
@@ -243,8 +238,6 @@ impl Replay {
     ) -> Result<()> {
         let (reply, receive) = mpsc::sync_channel(1);
         self.sender
-            .as_ref()
-            .expect("live replay")
             .send(ReplayWork::Bootstrap(application, allow, reply))
             .map_err(storage)?;
         receive.recv().map_err(storage)?
@@ -252,19 +245,20 @@ impl Replay {
     fn apply(&self, rows: Vec<redo::Row>) -> Result<()> {
         let (send, recv) = mpsc::sync_channel(1);
         self.sender
-            .as_ref()
-            .expect("live replay")
             .send(ReplayWork::Apply(rows, send))
             .map_err(storage)?;
         recv.recv().map_err(storage)?
     }
+    fn shutdown(&self) {
+        if let Some(thread) = self.thread.lock().take() {
+            let _ = self.sender.send(ReplayWork::Stop);
+            let _ = thread.join();
+        }
+    }
 }
 impl Drop for Replay {
     fn drop(&mut self) {
-        self.sender.take();
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
+        self.shutdown();
     }
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1489,6 +1483,9 @@ impl<C: Into<Mode>> Log<C> {
             }
             binding.flusher.lock().take();
             let _ = binding.state.flush();
+            // A stopped node can still own the state. Release the replay
+            // worker and its attached database worker before returning.
+            binding.state.replay.shutdown();
         }
     }
     /// Flush committed effects without changing the transaction decision or log retention.

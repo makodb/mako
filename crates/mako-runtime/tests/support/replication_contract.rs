@@ -107,6 +107,7 @@ impl Replica {
 }
 impl Drop for Replica {
     fn drop(&mut self) {
+        self.store.shutdown();
         self.log.shutdown();
     }
 }
@@ -821,6 +822,8 @@ fn clients_discover_new_leaders_and_recover_durable_gateway_receipts() {
         .is_err());
     drop(worker);
     drop(proxy);
+    local.shutdown();
+    local_log.shutdown();
     drop(servers);
 }
 

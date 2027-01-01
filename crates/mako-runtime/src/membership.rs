@@ -311,8 +311,12 @@ impl Drop for Worker {
 #[cfg(all(test, feature = "rocksdb-engine"))]
 mod tests {
     use super::*;
-    use crate::{manager::registry::Shard, storage::MemoryLog};
-    fn fixture(root: &std::path::Path) -> (Arc<Store>, Arc<Membership>) {
+    use crate::{
+        manager::registry::Shard,
+        storage::{test_store::TestStore, MemoryLog},
+    };
+
+    fn fixture(root: &std::path::Path) -> (TestStore, Arc<Membership>) {
         let store = Store::with_engine(
             0,
             false,
@@ -352,7 +356,7 @@ mod tests {
         assert!(store.membership.set(membership.clone()).is_ok());
         membership.install(&store, registry).unwrap();
         membership.view.write().term = Some(store.log.replica_status(store.owner).term);
-        (store, membership)
+        (TestStore(store), membership)
     }
     #[test]
     fn removing_closes_admission_and_waits_for_existing_transaction_pins() {
@@ -382,7 +386,7 @@ mod tests {
                 .drained
         );
         drop(participant);
-        let report = membership.retire(store, network).unwrap();
+        let report = membership.retire(store.clone(), network).unwrap();
         assert!(core::retire(
             core::REMOVING,
             report.closed,
@@ -390,6 +394,8 @@ mod tests {
             report.participants,
             report.coordinators
         ));
+        drop(store);
+        mako_storage_rocksdb::database(root.path().join("rows"), 0, false).unwrap();
     }
     #[test]
     fn publications_cannot_regress_membership_rebind_identity_or_refresh_a_new_term_with_stale_state(

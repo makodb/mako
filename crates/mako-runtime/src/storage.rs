@@ -17,6 +17,10 @@ use std::{
     time::Instant,
 };
 
+#[cfg(all(test, feature = "rocksdb-engine"))]
+#[path = "../tests/support/test_store.rs"]
+pub(crate) mod test_store;
+
 pub fn engine(error: sto::Error) -> Error {
     let code = match error.kind {
         sto::ErrorKind::Conflict => ErrorCode::Conflict,
@@ -353,6 +357,9 @@ impl Store {
         }
         observed
     }
+    /// Fence admission and join participant workers. Owners of a standalone
+    /// store should call this before shutting down its log and releasing the
+    /// store. A worker can still hold a reference after sending its reply.
     pub fn shutdown(&self) {
         self.fence(Error::new(ErrorCode::Closed, "shard shutdown"));
         if let Some(Ok(service)) = self.participants.get() {

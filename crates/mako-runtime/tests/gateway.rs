@@ -1,4 +1,8 @@
 #![cfg(feature = "native-storage")]
+#[path = "support/test_store.rs"]
+mod test_store;
+use test_store::TestStore;
+
 use mako_runtime::gateway_client::GatewayClient;
 use mako_runtime::{
     gateway,
@@ -74,7 +78,7 @@ fn schema(owner: u32, nodes: u32) -> Arc<Schema> {
     )
     .unwrap()
 }
-fn store(owner: u32, log: Arc<Log>) -> Arc<Store> {
+fn store(owner: u32, log: Arc<Log>) -> TestStore {
     let store = Store::new(owner, false, log).unwrap();
     let mut worker = store.database.worker().unwrap();
     store
@@ -87,7 +91,7 @@ fn store(owner: u32, log: Arc<Log>) -> Arc<Store> {
             1,
         )
         .unwrap();
-    store
+    TestStore(store)
 }
 fn request(sequence: u64, kind: u32, target: Target, value: &[u8]) -> GatewayRequest {
     GatewayRequest {
@@ -143,7 +147,7 @@ fn native_gateway_retains_mutation_result_bits_and_exact_read_bytes() {
     let store = store(0, log.clone());
     let network = Arc::new(Network::default());
     let server = RunningShard::start_with_gateway(
-        store,
+        store.clone(),
         network.clone(),
         &mako_test_ports::address(),
         1,
@@ -292,7 +296,7 @@ fn forwarded_gateway_resolves_lost_reply_without_replaying_effect() {
     let network = Arc::new(Network::default());
     let schema = schema(1, 2);
     let target = RunningShard::start_with_gateway(
-        target_store,
+        target_store.clone(),
         network.clone(),
         &mako_test_ports::address(),
         2,
@@ -353,7 +357,7 @@ fn forwarded_gateway_resolves_lost_reply_without_replaying_effect() {
         }),
     );
     let ingress = RunningShard::start_with_gateway(
-        ingress_store,
+        ingress_store.clone(),
         network.clone(),
         &mako_test_ports::address(),
         2,
