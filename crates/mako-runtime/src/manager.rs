@@ -545,8 +545,8 @@ impl RunningManager {
                 }
             })
             .map_err(|e| {
-                manager.shutdown();
                 log.shutdown();
+                manager.shutdown();
                 Error::new(ErrorCode::Fatal, e.to_string())
             })?;
         // Status needs a fresh readiness barrier, but must not queue behind
@@ -571,8 +571,8 @@ impl RunningManager {
             Err(error) => {
                 drop(send);
                 let _ = worker.join();
-                manager.shutdown();
                 log.shutdown();
+                manager.shutdown();
                 return Err(Error::new(ErrorCode::Fatal, error.to_string()));
             }
         };
@@ -635,8 +635,8 @@ impl RunningManager {
         ) {
             Ok(server) => server,
             Err(error) => {
-                manager.shutdown();
                 log.shutdown();
+                manager.shutdown();
                 let _ = worker.join();
                 let _ = observer.join();
                 return Err(error);
@@ -686,11 +686,13 @@ impl RunningManager {
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
+        // Drain the admitted control request first. The status worker and
+        // migration driver may be waiting for a fresh quorum on this host.
+        self.log.shutdown();
         if let Some(observer) = self.observer.take() {
             let _ = observer.join();
         }
         self.manager.shutdown();
-        self.log.shutdown();
     }
 }
 #[cfg(feature = "logging")]

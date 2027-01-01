@@ -316,6 +316,8 @@ mako_runtime::log::handoff_tests::authority_waits_for_the_history_proposal_withi
 mako_runtime::log::handoff_tests::checkpoint_holding_the_log_expires_first_add_without_submitting	debug,release,regular,hooks	debug,release,regular	tmpfs	quorum, retry or RPC deadline	-
 mako_runtime::log::handoff_tests::first_add_can_time_out_during_replay_and_finish_once	debug,release,regular,hooks	debug,release,regular	tmpfs	quorum, retry or RPC deadline	-
 mako_runtime::log::handoff_tests::published_status_includes_both_fences_without_waiting_for_apply	debug,release,regular,hooks	debug,release,regular	tmpfs	apply or install races with publication	-
+mako_runtime::log::handoff_tests::shutdown_interrupts_a_history_proposal_waiting_for_apply	debug,release,regular,hooks	debug,release,regular	tmpfs	quorum, retry or RPC deadline	-
+mako_runtime::log::handoff_tests::shutdown_interrupts_an_expiry_proposal_waiting_for_apply	debug,release,regular,hooks	debug,release,regular	tmpfs	quorum, retry or RPC deadline	-
 mako_runtime::log::handoff_tests::slow_raft_authority_does_not_hold_coordinator_admission	debug,release,regular,hooks	debug,release,regular	tmpfs	quorum, retry or RPC deadline	-
 mako_runtime::log::history::a_routed_history_reader_is_not_an_unfinished_writer	debug,release,regular,hooks	debug,regular	tmpfs	-	-
 mako_runtime::log::internal_tests::absent_begin_is_not_an_answer_until_its_proposal_is_displaced	hooks	hooks	tmpfs	-	-

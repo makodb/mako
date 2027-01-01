@@ -1165,11 +1165,15 @@ impl RunningNode {
     }
     pub fn shutdown(&mut self) {
         #[cfg(feature = "logging")]
-        self.collector.take();
+        if let Some(collector) = &mut self.collector {
+            collector.request_stop();
+        }
         self.server.take();
         self.store.shutdown();
         self.migration.take();
         self.store.log.shutdown();
+        #[cfg(feature = "logging")]
+        self.collector.take();
     }
 }
 impl Drop for RunningNode {

@@ -62,8 +62,11 @@ impl Timer {
         }))
     }
 
-    pub(super) fn stop(&self) {
+    pub(super) fn request_stop(&self) {
         let _ = self.stop.send(());
+    }
+
+    pub(super) fn join(&self) {
         if let Some(thread) = self.thread.lock().take() {
             if thread.thread().id() != std::thread::current().id() {
                 let _ = thread.join();
@@ -74,7 +77,8 @@ impl Timer {
 
 impl Drop for Timer {
     fn drop(&mut self) {
-        self.stop();
+        self.request_stop();
+        self.join();
     }
 }
 

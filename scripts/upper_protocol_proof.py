@@ -200,6 +200,7 @@ ADAPTERS = {
     'crates/mako-runtime/src/log_seed.rs': ['application.pending_import()', 'application.begin_import(source)',
         'scan(&tables, |_, tree, after| worker.checkpoint_page(tree, after, 128).map_err(engine), |_| Err(nonempty())',
         'application.bootstrap(rows)', 'copied != Some(source) || saved != Some(source)', 'application.finish_import(source)'],
+    'crates/mako-runtime/src/manager.rs': ['self.worker.take()', 'self.log.shutdown()', 'self.observer.take()', 'self.manager.shutdown()'],
     'crates/mako-runtime/src/node.rs': ['lease.try_lock_shared()', 'let open = inspect(', 'config.storage_identity()?', 'log.start_backing(',
         'expiry_start: crate::log::ExpiryStart::AfterListener', 'store.history.configure(history_scope, history)', 'node.collector = Some(crate::log::history::Collector::start(',
         'self.collector.take()'],
@@ -832,9 +833,15 @@ CHECKPOINT_STEPS = [
         'log.start_expiry(&node.store)?',
         'node.collector = Some(crate::log::history::Collector::start(&node.store, log, std::time::Duration::from_secs(3600),')),
     ('crates/mako-runtime/src/node.rs', (
-        'self.collector.take()', 'self.server.take()', 'self.store.shutdown()', 'self.store.log.shutdown()')),
+        # Closing the log ends any quorum wait of a collector that was told to stop.
+        'collector.request_stop()', 'self.server.take()', 'self.store.shutdown()', 'self.store.log.shutdown()',
+        'self.collector.take()')),
+    ('crates/mako-runtime/src/node/group.rs', (
+        'collector.request_stop()', 'handle.store.shutdown()', 'handle.store.log.shutdown()', 'self.collector.take()')),
+    ('crates/mako-runtime/src/manager.rs', (
+        'self.worker.take()', 'self.log.shutdown()', 'self.observer.take()', 'self.manager.shutdown()')),
     ('crates/mako-runtime/src/log.rs', (
-        'let expiry = binding.expiry.lock().take()', 'timer.stop()', 'binding.host.shutdown()',
+        'let expiry = binding.expiry.lock().take()', 'timer.request_stop()', 'binding.host.shutdown()', 'timer.join()',
         'binding.flusher.lock().take()')),
     ('crates/raft-host/src/runtime.rs', (
         'let shutdown = |mut group: Group, rx: mpsc::Receiver<Message>| {', 'drop(rx); group.peers.clear()',

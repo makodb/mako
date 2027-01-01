@@ -578,11 +578,17 @@ impl Collector {
             thread: Some(thread),
         })
     }
+
+    // Wake idle collectors now. A tick already waiting for a fresh quorum
+    // or a proposal needs the log host to shut down before we join it.
+    pub(crate) fn request_stop(&mut self) {
+        self.stop.take();
+    }
 }
 
 impl Drop for Collector {
     fn drop(&mut self) {
-        self.stop.take();
+        self.request_stop();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }

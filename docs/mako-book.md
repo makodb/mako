@@ -352,8 +352,8 @@ controls separately from active HLC controls.
 <!-- component-inventory:start -->
 
 Counted 43 accounting units across 4,850 owned source files:
-**898,368 nonblank lines**
-and 970,070 physical lines including blanks. Excluded
+**898,506 nonblank lines**
+and 970,216 physical lines including blanks. Excluded
 627 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
@@ -368,7 +368,7 @@ and 970,070 physical lines including blanks. Excluded
 | `mako-rocksdb` | 20,182 | 3,748 | 16,405 | 0 | 29 | 0 | 3 / 0 | 198 |
 | `mako-rocksdb-cloud` | 1,944 | 988 | 649 | 0 | 307 | 0 | 0 / 2 | 14 |
 | `mako-rocksdb-store` | 3,931 | 2,698 | 1,233 | 0 | 0 | 0 | 1 / 1 | 82 |
-| `mako-runtime` | 52,204 | 28,650 | 22,962 | 0 | 592 | 0 | 9 / 2 | 414 |
+| `mako-runtime` | 52,333 | 28,779 | 22,962 | 0 | 592 | 0 | 9 / 2 | 414 |
 | `mako-sharding` | 31,862 | 16,122 | 2,587 | 13,047 | 106 | 0 | 0 / 1 | 1,025 |
 | `mako-spec-observer` | 253 | 0 | 253 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `mako-storage-api` | 1,667 | 583 | 1,084 | 0 | 0 | 0 | 1 / 5 | 62 |
@@ -388,7 +388,7 @@ and 970,070 physical lines including blanks. Excluded
 | `raft-host` | 20,691 | 14,245 | 5,482 | 964 | 0 | 0 | 3 / 2 | 300 |
 | `raft-replay` | 1,307 | 1,167 | 140 | 0 | 0 | 0 | 1 / 0 | 17 |
 | `raft-store` | 6,845 | 5,103 | 1,742 | 0 | 0 | 0 | 1 / 1 | 235 |
-| `repository-tooling` | 25,532 | 0 | 2,676 | 0 | 22,856 | 0 | 0 / 0 | 0 |
+| `repository-tooling` | 25,541 | 0 | 2,678 | 0 | 22,863 | 0 | 0 / 0 | 0 |
 | `shard-host-core` | 894 | 894 | 0 | 0 | 0 | 0 | 0 / 1 | 66 |
 | `srpc` | 37,742 | 20,040 | 16,358 | 0 | 1,228 | 116 | 0 / 4 | 1,209 |
 | `srpc-bench` | 304 | 0 | 0 | 0 | 304 | 0 | 1 / 0 | 0 |
@@ -401,7 +401,7 @@ and 970,070 physical lines including blanks. Excluded
 | `sto-rocksdb` | 12,663 | 8,138 | 3,804 | 721 | 0 | 0 | 2 / 3 | 310 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,048 | 0 | 8,048 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **898,368** | **374,072** | **349,033** | **51,645** | **123,502** | **116** | | |
+| **Total** | **898,506** | **374,201** | **349,035** | **51,645** | **123,509** | **116** | | |
 
 #### Declared local production dependencies
 
@@ -496,7 +496,7 @@ This table uses the Source category, so inline tests and proofs remain included.
 | [`src/srpc/rpc/client.rs`](../src/srpc/rpc/client.rs) | 3,273 |
 | [`src/deptran/raft/core/src/node.rs`](../src/deptran/raft/core/src/node.rs) | 3,006 |
 | [`src/masstree/json.hh`](../src/masstree/json.hh) | 2,900 |
-| [`crates/mako-runtime/src/log.rs`](../crates/mako-runtime/src/log.rs) | 2,771 |
+| [`crates/mako-runtime/src/log.rs`](../crates/mako-runtime/src/log.rs) | 2,883 |
 | [`src/mako/storage/mtree_abi.cc`](../src/mako/storage/mtree_abi.cc) | 2,566 |
 | [`crates/sto-core/src/lock.rs`](../crates/sto-core/src/lock.rs) | 2,496 |
 | [`crates/mako-mongodb/src/aggregate.rs`](../crates/mako-mongodb/src/aggregate.rs) | 2,431 |

@@ -42,6 +42,8 @@ SERIAL = {
     ("mako_runtime", "log::handoff_tests::checkpoint_holding_the_log_expires_first_add_without_submitting"),
     ("mako_runtime", "log::handoff_tests::first_add_can_time_out_during_replay_and_finish_once"),
     ("mako_runtime", "log::handoff_tests::published_status_includes_both_fences_without_waiting_for_apply"),
+    ("mako_runtime", "log::handoff_tests::shutdown_interrupts_a_history_proposal_waiting_for_apply"),
+    ("mako_runtime", "log::handoff_tests::shutdown_interrupts_an_expiry_proposal_waiting_for_apply"),
     ("mako_runtime", "log::handoff_tests::slow_raft_authority_does_not_hold_coordinator_admission"),
     ("mako_runtime", "log::startup::failed_listener_cannot_start_cleanup_before_serving"),
     ("mako_runtime", "log::startup::failed_listener_waits_for_replica_table_worker"),

@@ -1478,12 +1478,15 @@ impl<C: Into<Mode>> Log<C> {
         }
         if let Some(binding) = self.binding.get() {
             let expiry = binding.expiry.lock().take();
-            if let Some(timer) = expiry {
-                // The first member to close also stops the shared timer.
-                // Keep the host available for any in-flight expiry proposal.
-                timer.stop();
+            if let Some(timer) = &expiry {
+                // Stop scheduling expiry on the shared host. Its shutdown
+                // releases any outstanding barrier or proposal wait.
+                timer.request_stop();
             }
             binding.host.shutdown();
+            if let Some(timer) = expiry {
+                timer.join();
+            }
             binding.flusher.lock().take();
             let _ = binding.state.flush();
         }
@@ -2464,9 +2467,14 @@ mod handoff_tests {
     use std::thread;
 
     fn singleton(root: &Path, window: Option<wire::HistoryWindow>) -> RunningNode {
+        open_singleton(root, window, true)
+    }
+
+    fn open_singleton(root: &Path, window: Option<wire::HistoryWindow>, create: bool) -> RunningNode {
+        // An existing "rows" under the journal root denotes a legacy layout.
         RunningNode::start(serde_json::from_value(serde_json::json!({
-            "engine":{"kind":"rocksdb","directory":root.join("rows"),"history":{"window":window}},
-            "persistence":{"directory":root,"create":true},
+            "engine":{"kind":"rocksdb","directory":root.join("data"),"history":{"window":window}},
+            "persistence":{"directory":root,"create":create},
             "owner":0,"nodes":1,"listen":mako_test_ports::address(),
             "tables":[{"id":1,"name":"default","kind":"governed","warehouse":false,"initial_owner":0}]
         })).unwrap()).unwrap()
@@ -2645,6 +2653,116 @@ mod handoff_tests {
             add.join().unwrap().unwrap();
         });
         assert!(handle.check_authority(wait).unwrap() > before.term);
+    }
+
+    fn shutdown_during_maintenance(
+        root: &Path,
+        mut node: RunningNode,
+        schedule: impl FnOnce(&Store),
+    ) -> RunningNode {
+        let wait = Duration::from_secs(10);
+        let handle = Handle::from(&node);
+        let before = handle.raft_status().unwrap();
+        handle
+            .change_embedded_membership(before.term, before.membership.index, learner(), wait)
+            .unwrap();
+
+        // One voter can commit. Hold apply so the timer cannot finish its
+        // proposal until shutdown releases the wait or the log times out.
+        let host = node.store.raft.get().unwrap();
+        let paused = host.pause_application(wait).unwrap();
+        schedule(&node.store);
+        let deadline = Instant::now() + wait;
+        while host.status().committed.index == paused.position.index {
+            assert!(
+                Instant::now() < deadline,
+                "maintenance proposal did not commit"
+            );
+            thread::sleep(Duration::from_millis(1));
+        }
+        let committed = host.status().committed;
+        assert_eq!(host.status().applied, paused.position);
+        let start = Instant::now();
+        node.shutdown();
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed < Duration::from_secs(5),
+            "shutdown took {elapsed:?}"
+        );
+        drop((paused, handle, node));
+
+        // The interrupted waiter leaves the committed command for replay.
+        let reopened = open_singleton(root, Some(wire::HistoryWindow::KeepAll), false);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !reopened.ready() {
+            assert!(
+                Instant::now() < deadline,
+                "reopened voter did not become ready"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(reopened.store.raft_status().unwrap().applied.index >= committed.index);
+        reopened
+    }
+
+    #[test]
+    fn shutdown_interrupts_a_history_proposal_waiting_for_apply() {
+        let root = tempfile::tempdir().unwrap();
+        let node = singleton(root.path(), Some(wire::HistoryWindow::KeepAll));
+        let connect = |node: &RunningNode| {
+            crate::gateway_client::GatewayClient::connect(
+                node.address().into(),
+                Duration::from_secs(5),
+            )
+            .unwrap()
+        };
+        let mut client = connect(&node);
+        let route = client
+            .resolve(wire::RouteRequest {
+                table: Some(1),
+                name: None,
+                warehouse: 0,
+                key: b"k".to_vec(),
+            })
+            .unwrap();
+        client.put(route.clone(), b"k", b"value").unwrap();
+        drop(client);
+        let reopened = shutdown_during_maintenance(root.path(), node, |store| {
+            store.history.configure(
+                crate::history::Scope::Single,
+                wire::HistoryOptions {
+                    window: Some(wire::HistoryWindow::Seconds(0)),
+                    ..Default::default()
+                },
+            );
+            wait_for_pause(store);
+        });
+        assert!(!reopened.store.log.history(None).unwrap().cutoff.is_zero());
+        assert_eq!(
+            connect(&reopened).get(route, b"k").unwrap().unwrap(),
+            b"value"
+        );
+    }
+
+    #[test]
+    fn shutdown_interrupts_an_expiry_proposal_waiting_for_apply() {
+        let root = tempfile::tempdir().unwrap();
+        let node = singleton(root.path(), Some(wire::HistoryWindow::KeepAll));
+        let log = node.store.local.get().unwrap();
+        // Start the timer only after apply is paused so expiry cannot race setup.
+        log.binding.get().unwrap().expiry.lock().take();
+        log.open(sessions::Kind::Client).unwrap();
+        log.configure(sessions::Limits {
+            idle_ms: 1,
+            ..Default::default()
+        })
+        .unwrap();
+        let reopened = shutdown_during_maintenance(root.path(), node, |store| {
+            store.local.get().unwrap().start_expiry(store).unwrap();
+        });
+        let log = reopened.store.local.get().unwrap();
+        let state = &log.binding.get().unwrap().state;
+        assert!(state.index.lock().sessions.live.is_empty());
     }
 
     #[test]

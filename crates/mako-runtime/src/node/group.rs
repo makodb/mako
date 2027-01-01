@@ -669,13 +669,16 @@ impl RunningGroup {
 
 impl Drop for RunningGroup {
     fn drop(&mut self) {
-        self.collector.take();
+        if let Some(collector) = &mut self.collector {
+            collector.request_stop();
+        }
         for handle in self.handles.values() {
             handle.store.shutdown();
         }
         for handle in self.handles.values() {
             handle.store.log.shutdown();
         }
+        self.collector.take();
     }
 }
 
