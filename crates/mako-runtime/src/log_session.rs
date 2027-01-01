@@ -285,12 +285,21 @@ impl<C: Into<Mode>> Sessions for Log<C> {
                 return Err(sessions::busy());
             }
         }
-        let position = self.propose(
-            binding,
-            term,
-            Operation::Session(Command::Open { kind, token }),
-            Stamp::at(now_ms()?),
-        )?;
+        let position = self
+            .propose(
+                binding,
+                term,
+                Operation::Session(Command::Open { kind, token }),
+                Stamp::at(now_ms()?),
+            )
+            .map_err(|mut error| {
+                // No number has been issued. If this Open commits, its unused
+                // session counts against the usual limit until idle expiry.
+                if error.code == ErrorCode::Unknown {
+                    error.code = ErrorCode::RouteChanged;
+                }
+                error
+            })?;
         // A lost or rejected open can never return some other caller's ID.
         let id = sessions::issued_id(position)?;
         if binding

@@ -672,3 +672,157 @@ fn a_delayed_leader_confirmation_can_retry_the_whole_read() {
     drop(servers);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[cfg(feature = "native-fixtures")]
+fn uncertain_open(kind: sto_core::protocol::sessions::Kind) {
+    use mako_runtime::gateway_client::GatewayClient;
+    use sto_core::protocol::sessions::{issued_id, Kind, Live};
+
+    fn live(server: &Server) -> BTreeMap<u64, Live> {
+        let storage = server.node.store.database.persistent().unwrap();
+        storage
+            .metadata()
+            .unwrap()
+            .into_iter()
+            .filter(|(key, _)| key.first() == Some(&4))
+            .map(|(key, value)| (w::decode(&key[1..]).unwrap(), w::decode(&value).unwrap()))
+            .collect()
+    }
+
+    fn gateway(server: &Server) -> GatewayClient {
+        GatewayClient::connect(server.native.0.config.listen.clone(), TIMEOUT).unwrap()
+    }
+
+    // Deliver one new record to every voter. The proposer loses its term
+    // without knowing whether the record will survive.
+    fn lose_reply(servers: &[Server], operation: impl FnOnce(&Server)) -> (&Server, u64) {
+        let old = leader(servers);
+        let before = old.db.check_authority(TIMEOUT).unwrap();
+        let index = before.committed_index + 1;
+        let host = old.node.raft_for_test();
+        let node = old.node.clone();
+        // Permit the read barriers before the proposal. Deliver the append to both
+        // followers but lose every reply once the new entry is in the log.
+        host.set_replication_hook(move |_, _, _, reply| {
+            !reply || node.raft_status().unwrap().raft_last_index.unwrap() < index
+        });
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                let until = Instant::now() + TIMEOUT;
+                while servers
+                    .iter()
+                    .any(|s| s.node.raft_status().unwrap().raft_last_index != Some(index))
+                {
+                    assert!(Instant::now() < until, "proposal {index} did not replicate");
+                    thread::sleep(Duration::from_millis(5));
+                }
+                assert_eq!(host.status().committed.index, index - 1);
+                host.step_down(before.term, Instant::now() + TIMEOUT)
+                    .unwrap();
+                host.set_replication_hook(|_, _, _, _| true);
+            });
+            operation(old);
+        });
+        let next = servers.iter().find(|s| !std::ptr::eq(*s, old)).unwrap();
+        next.node.raft_for_test().campaign().unwrap();
+        let new = leader(servers);
+        assert!(!std::ptr::eq(old, new));
+        assert!(new.node.raft_status().unwrap().term > before.term);
+        host.defer_election(Instant::now(), false).unwrap();
+        (new, index)
+    }
+
+    let root = std::env::temp_dir().join(format!("lost-open-{kind:?}-{}", std::process::id()));
+    let servers = cluster(&root, 1, 3);
+    let limits = SessionLimits {
+        max_sessions: 2,
+        ..Default::default()
+    };
+    // Another session command can also be uncertain before numbering.
+    // Changing a limit has a visible effect, so its answer must stay unknown.
+    let (current, _) = lose_reply(&servers, |old| {
+        let error = old.db.set_session_limits(limits).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::UnknownCommit, "{error}");
+    });
+    assert_eq!(current.db.session_limits().unwrap(), limits);
+    for count in 1..=limits.max_sessions {
+        let (new, open) = lose_reply(&servers, |old| match kind {
+            Kind::Client => {
+                let tx = old.db.transaction();
+                let error = tx.get(b"a").unwrap_err();
+                assert_eq!(error.kind(), ErrorKind::TryAgain, "{error}");
+                assert_eq!(error.transaction_id(), None);
+                assert_eq!(tx.transaction_id(), None);
+                assert!(old.db.pending_transactions().is_empty());
+            }
+            Kind::Gateway => {
+                // Exercise both explicit number selection and the Open
+                // performed implicitly by a first mutation.
+                let error = if count == 1 {
+                    gateway(old).request_id().unwrap_err()
+                } else {
+                    let table = w::TableKey {
+                        table: 1,
+                        warehouse: 0,
+                    };
+                    let target = old.node.schema.target(table, b"a", 0, false).unwrap();
+                    gateway(old).put(target, b"a", b"must not run").unwrap_err()
+                };
+                assert_eq!(error.code, w::ErrorCode::RouteChanged, "{error}");
+            }
+        });
+        // The successor committed the unused Open but no transaction.
+        let sessions = live(new);
+        assert_eq!(sessions.len(), count as usize);
+        let unused = &sessions[&issued_id(open).unwrap()];
+        assert_eq!((unused.kind, unused.ack, unused.stored), (kind, 0, 0));
+    }
+
+    let current = leader(&servers);
+    let tx = current.db.transaction();
+    assert_eq!(tx.get(b"a").unwrap_err().kind(), ErrorKind::SessionBusy);
+    assert_eq!(tx.transaction_id(), None);
+    assert_eq!(
+        gateway(current).request_id().unwrap_err().code,
+        w::ErrorCode::SessionBusy
+    );
+    assert_eq!(live(current).len(), limits.max_sessions as usize);
+    drop(tx);
+
+    // Let the normal expiry worker reclaim both unused sessions.
+    current
+        .db
+        .set_session_limits(SessionLimits {
+            idle_ms: 1,
+            ..limits
+        })
+        .unwrap();
+    let until = Instant::now() + TIMEOUT;
+    while servers.iter().any(|s| !live(s).is_empty()) {
+        assert!(
+            Instant::now() < until,
+            "unused {kind:?} sessions did not expire"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+    current.db.set_session_limits(limits).unwrap();
+    let tx = current.db.transaction();
+    assert_eq!(tx.get(b"a").unwrap(), None);
+    assert_eq!(tx.transaction_id().unwrap().attempt, 1);
+    tx.commit().unwrap();
+    assert_eq!(gateway(current).request_id().unwrap().1, 1);
+    drop(servers);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(feature = "native-fixtures")]
+#[test]
+fn uncertain_embedded_open_is_retryable_before_the_first_number() {
+    uncertain_open(sto_core::protocol::sessions::Kind::Client);
+}
+
+#[cfg(feature = "native-fixtures")]
+#[test]
+fn uncertain_gateway_open_is_retryable_before_the_first_number() {
+    uncertain_open(sto_core::protocol::sessions::Kind::Gateway);
+}
