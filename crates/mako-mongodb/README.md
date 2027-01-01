@@ -4,6 +4,8 @@ This crate implements the [MongoDB 8.0 core V1 workflows](../../spec/mongodb/8.0
 over Mako's existing STO/RocksDB storage interface. The [implementation report](../../tests/mongodb/validation/core-v1/README.md)
 records the supported scope and independent checks. Many sections below describe
 earlier experiments and features beyond V1.
+See [deliberate differences from MongoDB 8.0.38](#deliberate-differences-from-mongodb-8038)
+and [how to enable `$rankFusion`](#enabling-rankfusion).
 
 The current server is a local development deployment. Clients can authenticate with SCRAM
 or with X.509 client certificates over TLS.
@@ -279,6 +281,30 @@ original bytes in the server's BSON representation. Targeted tests cover reads,
 writes, indexes, expression values, spills and restart. Generic Serde conversion
 rejects raw names and values explicitly. Remaining representation and operator
 audits are tracked below.
+
+## Deliberate differences from MongoDB 8.0.38
+
+These six differences come from running the same commands on Mako and MongoDB 8.0.38.
+
+| Operation | MongoDB 8.0.38 | Mako and why |
+| --- | --- | --- |
+| `$densify` with `bounds: "full"` | When a partition starts one step above the global minimum, MongoDB can generate an extra row at the first occupied position. | Mako fills only gaps. With a minimum of 1, a step of 2 and a first row at 3, Mako generates 1 and keeps the original 3 once. It can emit the missing minimum earlier, so add a final `$sort` if order matters. |
+| `explain` for `$densify` | `nReturned` can include that extra row, for example 52 rows. | Mako counts the rows each stage actually returns, 51 in that example. A later `$limit` can also stop the input cursor earlier. |
+| `size` in `$sample` | MongoDB can truncate a double (`1.9` draws one) or round a Decimal128 value (`2.8` draws three). NaN can draw none and positive infinity or `1e40` can draw every row. MongoDB reports a negative size (28747) for `-1.2` and negative infinity. | A sample counts whole documents. Mako requires a finite, nonnegative integer that fits in a signed 64-bit value. Fractions, nonfinite numbers and overflow fail with code 28746. Zero draws no rows. |
+| `$toDate` on an ObjectId | MongoDB can read the high bit of the timestamp as a sign, turning a date in 2105 into one in 1969. | BSON defines the first four bytes as unsigned seconds since 1970. Mako preserves dates past the 2038 signed limit, through February 2106. |
+| `$percentile` at `p: [1]` | A window whose largest value is zero or negative can yield the smallest positive normal double (about `2.225e-308`). | The 100th percentile is the largest observation. Mako returns that value, including zero, a negative number or negative infinity. |
+| `validate` with `background: true` on a standalone | MongoDB returns `CommandNotSupported` (115), even for an absent collection. | Mako can check records and indexes against a consistent snapshot, so it runs the scan. If the collection is absent, the lookup returns `NamespaceNotFound` (26). |
+
+### Enabling `$rankFusion`
+
+Like MongoDB 8.0, Mako disables `$rankFusion` by default. Set **both** flags
+at startup. Changing them requires a restart.
+
+```sh
+mako-mongodb --dbpath /tmp/mako-mongodb-data \
+  --setParameter featureFlagRankFusionBasic=true \
+  --setParameter featureFlagRankFusionFull=true
+```
 
 ## Check the interface contract
 
@@ -637,7 +663,7 @@ and exact syntax and stack diagnostics remain open.
   stream, and `$shardedDataDistribution` requires a router.
 - Search, vector search and search-index management return the reference
   errors for an unconfigured search service. The server still supports
-  regular Mako indexes. `$rankFusion` reports the default feature restriction.
+  regular Mako indexes. [`$rankFusion` requires two startup flags](#enabling-rankfusion).
 - `$querySettings` on a database and `$queryStats` on `admin` start a
   collectionless pipeline. Both produce empty input on this standalone
   server. Settings require replication, and the reference's default query
@@ -1253,7 +1279,7 @@ and exact syntax and stack diagnostics remain open.
   Median and percentile grouping use bounded t-digest summaries with numeric
   conversion, separate infinity counts and centroid merges across spills. They
   ignore nonnumeric inputs and NaNs, preserve the requested percentile order and
-  return doubles or nulls. Their window forms remain pending.
+  return doubles or nulls. See the [window percentile example](#deliberate-differences-from-mongodb-8038).
   Groups spill bounded partial-state runs
   when disk use is allowed, preserving input order for first, last and push.
   Tests cover memory limits, spill cleanup, NaN payloads, composed stages,

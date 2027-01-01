@@ -1,5 +1,7 @@
 use super::*;
 
+#[path = "accepted_replay_tests.rs"]
+mod accepted;
 #[path = "replay_diff.rs"]
 mod replay_diff;
 
@@ -885,18 +887,24 @@ fn observe(context: &mut Context, row: &Document) -> Document {
 }
 
 fn replay(store: Arc<Store>, filename: &str, count: usize) {
-    if let Some(diff) = replay_rows(store, &crate::test_fixture(filename), count) {
+    let accepted = accepted::Differences::for_fixture(filename);
+    if let Some(diff) = replay_rows(store, &crate::test_fixture(filename), count, accepted) {
         panic!("{filename}: {diff}");
     }
 }
 
-fn replay_rows(store: Arc<Store>, fixture: &str, count: usize) -> Option<String> {
+fn replay_rows(
+    store: Arc<Store>,
+    fixture: &str,
+    count: usize,
+    mut accepted: accepted::Differences,
+) -> Option<String> {
     let engine = Engine::new(store);
     let mut context = Context::new(Arc::clone(&engine)).unwrap();
     let mut differences = Vec::new();
     let mut examples = Vec::new();
     let report = std::env::var_os("MAKO_MONGODB_REPLAY_DIFFS").is_some();
-    for line in fixture.lines() {
+    for (index, line) in fixture.lines().enumerate() {
         assert!(line.len().is_multiple_of(2), "incomplete hex byte");
         let bytes = line
             .as_bytes()
@@ -914,7 +922,7 @@ fn replay_rows(store: Arc<Store>, fixture: &str, count: usize) -> Option<String>
         let expected = row.get_document("expected").unwrap();
         let encoded = crate::codec::encode(&actual)
             .unwrap_or_else(|error| panic!("{case}: invalid result {error:?} in {actual:?}"));
-        if encoded != crate::codec::encode(expected).unwrap() {
+        if !accepted.matches(index + 1, case, expected, &encoded) {
             differences.push(case.to_owned());
             if report {
                 replay_diff::report(case, &actual, expected);
@@ -926,6 +934,9 @@ fn replay_rows(store: Arc<Store>, fixture: &str, count: usize) -> Option<String>
         assert!(engine.cursors.lock().unwrap().active.is_empty(), "{case}");
     }
     assert_eq!(fixture.lines().count(), count);
+    if let Some(unused) = accepted.unused() {
+        differences.push(unused);
+    }
     (!differences.is_empty()).then(|| {
         format!(
             "{} differences: {}\n{}",
@@ -1507,7 +1518,13 @@ fn captured_files_in_memory() {
                     println!("Replaying {count} cases from {}", path.display());
                     // A difference in one independent group must not
                     // prevent other traces from being checked.
-                    if let Some(diff) = replay_rows(Store::in_memory().unwrap(), &fixture, count) {
+                    // Caller-supplied traces must match exactly, even with a familiar name.
+                    if let Some(diff) = replay_rows(
+                        Store::in_memory().unwrap(),
+                        &fixture,
+                        count,
+                        Default::default(),
+                    ) {
                         eprintln!("{}: {diff}", path.display());
                         failed.lock().unwrap().push(path);
                     }

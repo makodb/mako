@@ -351,16 +351,16 @@ controls separately from active HLC controls.
 
 <!-- component-inventory:start -->
 
-Counted 43 accounting units across 4,846 owned source files:
-**895,652 nonblank lines**
-and 967,231 physical lines including blanks. Excluded
+Counted 43 accounting units across 4,848 owned source files:
+**897,004 nonblank lines**
+and 968,636 physical lines including blanks. Excluded
 627 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `historical-models` | 12,119 | 0 | 0 | 10,787 | 1,332 | 0 | 0 / 0 | 0 |
 | `mako-history` | 4,856 | 3,549 | 1,307 | 0 | 0 | 0 | 0 / 0 | 80 |
-| `mako-mongodb` | 197,969 | 179,267 | 18,462 | 0 | 240 | 0 | 6 / 0 | 1,131 |
+| `mako-mongodb` | 199,304 | 180,098 | 18,966 | 0 | 240 | 0 | 6 / 0 | 1,131 |
 | `mako-mongodb-calendar` | 1,417 | 1,369 | 0 | 0 | 48 | 0 | 0 / 1 | 29 |
 | `mako-mongodb-collation` | 326 | 311 | 0 | 0 | 15 | 0 | 0 / 1 | 12 |
 | `mako-mongodb-compression` | 321 | 309 | 0 | 0 | 12 | 0 | 0 / 1 | 8 |
@@ -378,7 +378,7 @@ and 967,231 physical lines including blanks. Excluded
 | `mako-workloads` | 4,299 | 2,955 | 1,271 | 0 | 73 | 0 | 3 / 0 | 106 |
 | `masstree` | 4,128 | 3,047 | 620 | 0 | 461 | 0 | 1 / 2 | 114 |
 | `mongodb-spec` | 92,552 | 0 | 0 | 0 | 92,552 | 0 | 0 / 0 | 0 |
-| `mongodb-tests` | 215,715 | 0 | 215,715 | 0 | 0 | 0 | 0 / 0 | 0 |
+| `mongodb-tests` | 215,726 | 0 | 215,726 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `mtree-sys` | 495 | 495 | 0 | 0 | 0 | 0 | 0 / 1 | 133 |
 | `native-masstree` | 33,968 | 24,931 | 8,014 | 0 | 1,023 | 0 | 0 / 0 | 0 |
 | `native-masstree-rows` | 807 | 807 | 0 | 0 | 0 | 0 | 0 / 0 | 0 |
@@ -388,7 +388,7 @@ and 967,231 physical lines including blanks. Excluded
 | `raft-host` | 20,298 | 14,094 | 5,431 | 773 | 0 | 0 | 3 / 2 | 288 |
 | `raft-replay` | 1,307 | 1,167 | 140 | 0 | 0 | 0 | 1 / 0 | 17 |
 | `raft-store` | 6,845 | 5,103 | 1,742 | 0 | 0 | 0 | 1 / 1 | 235 |
-| `repository-tooling` | 25,177 | 0 | 2,593 | 0 | 22,584 | 0 | 0 / 0 | 0 |
+| `repository-tooling` | 25,183 | 0 | 2,599 | 0 | 22,584 | 0 | 0 / 0 | 0 |
 | `shard-host-core` | 894 | 894 | 0 | 0 | 0 | 0 | 0 / 1 | 66 |
 | `srpc` | 37,742 | 20,040 | 16,358 | 0 | 1,228 | 116 | 0 / 4 | 1,209 |
 | `srpc-bench` | 304 | 0 | 0 | 0 | 304 | 0 | 1 / 0 | 0 |
@@ -401,7 +401,7 @@ and 967,231 physical lines including blanks. Excluded
 | `sto-rocksdb` | 12,624 | 8,099 | 3,804 | 721 | 0 | 0 | 2 / 3 | 305 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,048 | 0 | 8,048 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **895,652** | **372,810** | **348,042** | **51,454** | **123,230** | **116** | | |
+| **Total** | **897,004** | **373,641** | **348,563** | **51,454** | **123,230** | **116** | | |
 
 #### Declared local production dependencies
 
@@ -490,7 +490,7 @@ This table uses the Source category, so inline tests and proofs remain included.
 | --- | ---: |
 | [`crates/mako-mongodb/src/storage.rs`](../crates/mako-mongodb/src/storage.rs) | 5,718 |
 | [`src/srpc/reactor/reactor.rs`](../src/srpc/reactor/reactor.rs) | 5,247 |
-| [`crates/mako-mongodb/src/document.rs`](../crates/mako-mongodb/src/document.rs) | 4,880 |
+| [`crates/mako-mongodb/src/document.rs`](../crates/mako-mongodb/src/document.rs) | 4,891 |
 | [`crates/sto-core/src/transaction.rs`](../crates/sto-core/src/transaction.rs) | 4,358 |
 | [`crates/raft-host/src/runtime.rs`](../crates/raft-host/src/runtime.rs) | 3,560 |
 | [`src/srpc/rpc/client.rs`](../src/srpc/rpc/client.rs) | 3,273 |
@@ -499,14 +499,14 @@ This table uses the Source category, so inline tests and proofs remain included.
 | [`crates/mako-runtime/src/log.rs`](../crates/mako-runtime/src/log.rs) | 2,771 |
 | [`src/mako/storage/mtree_abi.cc`](../src/mako/storage/mtree_abi.cc) | 2,566 |
 | [`crates/sto-core/src/lock.rs`](../crates/sto-core/src/lock.rs) | 2,496 |
+| [`crates/mako-mongodb/src/aggregate.rs`](../crates/mako-mongodb/src/aggregate.rs) | 2,431 |
 | [`crates/sto-core/src/direct_commit.rs`](../crates/sto-core/src/direct_commit.rs) | 2,357 |
-| [`crates/mako-mongodb/src/aggregate.rs`](../crates/mako-mongodb/src/aggregate.rs) | 2,342 |
 | [`crates/sto-core/src/trans_item.rs`](../crates/sto-core/src/trans_item.rs) | 2,257 |
 | [`src/masstree/clp.c`](../src/masstree/clp.c) | 2,245 |
 | [`src/srpc/rpc/tcp_channel.rs`](../src/srpc/rpc/tcp_channel.rs) | 2,148 |
 | [`src/deptran/raft/core/src/heartbeat.rs`](../src/deptran/raft/core/src/heartbeat.rs) | 1,979 |
 | [`crates/mako-history/src/application.rs`](../crates/mako-history/src/application.rs) | 1,915 |
-| [`crates/mako-mongodb/src/storage/index_build.rs`](../crates/mako-mongodb/src/storage/index_build.rs) | 1,835 |
+| [`crates/mako-mongodb/src/storage/index_build.rs`](../crates/mako-mongodb/src/storage/index_build.rs) | 1,851 |
 | [`crates/mako-rocksdb/src/runtime.rs`](../crates/mako-rocksdb/src/runtime.rs) | 1,600 |
 
 <!-- component-inventory:end -->
@@ -574,10 +574,39 @@ Build the server and run the reviewed component tests from the repository root.
 ```sh
 bash scripts/mongodb_container.sh bash scripts/test_mongodb.sh native
 bash scripts/mongodb_container.sh bash scripts/test_mongodb.sh units
+bash scripts/mongodb_container.sh bash scripts/test_mongodb.sh regressions
 ```
 
 The [distributed integration gate](../tests/mongodb/distributed/README.md)
 runs upstream driver and server tests on private three-voter groups.
+
+#### Deliberate differences from MongoDB 8.0.38
+
+The [MongoDB interface guide](../crates/mako-mongodb/README.md#deliberate-differences-from-mongodb-8038)
+gives examples of six differences you may see when moving a workload to Mako.
+
+- With `bounds: "full"`, MongoDB's `$densify` can duplicate a partition's
+  first value when it is one step above the global minimum. Mako fills the
+  missing minimum and keeps the existing row once, because only gaps need filling.
+- MongoDB's `explain` can count that duplicate. Mako reports the rows each
+  stage actually returns. In one example `nReturned` is 52 on MongoDB
+  and 51 on Mako.
+- MongoDB can turn a fractional `$sample` size such as `1.9` into one draw.
+  Mako requires a whole document count. It rejects fractions, NaN, infinities
+  and sizes outside the signed 64-bit range with code 28746.
+- When converting an ObjectId to a date, MongoDB can read the top bit of the
+  timestamp as a sign and return 1969 for a date in 2105. Mako follows BSON's
+  unsigned seconds, which cover dates through February 2106.
+- For a nonpositive window maximum, MongoDB's `$percentile` can return a tiny
+  positive number at `p: [1]`. Mako returns the largest observation because
+  the 100th percentile is the upper endpoint.
+- A standalone MongoDB server rejects `validate` with `background: true` (115).
+  Mako can scan a consistent snapshot of the collection and its indexes.
+  It runs the scan or returns `NamespaceNotFound` (26) for a missing collection.
+
+As in MongoDB 8.0, `$rankFusion` is off by default. To enable it, start
+`mako-mongodb` with both `--setParameter featureFlagRankFusionBasic=true`
+and `--setParameter featureFlagRankFusionFull=true`.
 
 ### Masstree transaction component
 
