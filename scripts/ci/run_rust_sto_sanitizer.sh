@@ -97,7 +97,7 @@ case "$1" in
         ;;
 esac
 
-for command_name in cmake git ninja python3 sha256sum; do
+for command_name in cmake git ninja python3 readelf sha256sum; do
     if ! command -v "${command_name}" >/dev/null 2>&1; then
         echo "required command is missing: ${command_name}" >&2
         exit 2
@@ -720,11 +720,21 @@ for entry in json.loads((build / 'compile_commands.json').read_text()):
     args = entry.get('arguments') or shlex.split(entry['command'])
     if f'-fsanitize={sanitizer}' not in args or any(arg.startswith('-fno-sanitize') for arg in args):
         raise SystemExit(f'native source lacks complete instrumentation: {name}')
+    if '-gline-tables-only' not in args:
+        raise SystemExit(f'native source lacks -gline-tables-only: {name}')
     seen.add(name)
 if seen != required:
     raise SystemExit(f'missing native instrumentation: {required - seen}')
 print(f'verified all {len(seen)} native storage compilation commands')
 PY
+
+# Check decoded rows in the archive too, in case the line tables were stripped.
+if ! readelf --wide --debug-dump=decodedline "${build_dir}/libmako_native_storage.a" |
+        grep -E '(^|/)(masstree_get|nodeversion)\.hh[[:space:]]+[1-9][0-9]*[[:space:]]' \
+            >"${build_dir}/sanitizer-logs/native-lines.txt"; then
+    echo "libmako_native_storage.a lacks Masstree source line information for sanitizer reports" >&2
+    exit 1
+fi
 
 # Use the same Clang runtime for SRPC's C kernels and for the Rust executables.
 # This wrapper is retained with the evidence, so the platform code is not an

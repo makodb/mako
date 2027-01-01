@@ -65,7 +65,9 @@ foreach(_source IN LISTS _native_sources)
 endforeach()
 target_link_libraries(mako_native_storage PUBLIC mako_allocator numa pthread)
 if(_native_sanitizer)
-    target_compile_options(mako_native_storage PRIVATE -fsanitize=${_native_sanitizer} -fno-omit-frame-pointer)
+    # TSan's Masstree suppressions need source filenames even in Release.
+    target_compile_options(mako_native_storage PRIVATE -fsanitize=${_native_sanitizer}
+        -fno-omit-frame-pointer $<$<CONFIG:Release>:-gline-tables-only>)
     target_link_options(mako_native_storage INTERFACE -fsanitize=${_native_sanitizer})
     message(STATUS "Native storage sanitizer: ${_native_sanitizer}")
 endif()

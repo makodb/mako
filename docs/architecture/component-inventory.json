@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "metric": "nonblank physical source lines including comments",
-  "source_sha256": "8fcd0f605cb7628849ff40a61f472c39126e6309004097a3f7ee93f7051c190b",
+  "source_sha256": "d2b0bad8d7f5161b8e781942a35dd1a4c8f275e98354574a570a6f252b4b19de",
   "components": {
     "historical-models": {
       "path": "tla",
@@ -547,11 +547,11 @@
       "source": 0,
       "tests": 2678,
       "proofs": 0,
-      "auxiliary": 22863,
+      "auxiliary": 22874,
       "generated": 0,
       "files": 237,
-      "lines": 28131,
-      "nloc": 25541,
+      "lines": 28143,
+      "nloc": 25552,
       "pub_hits": 0,
       "out": [],
       "in": []
@@ -4976,7 +4976,7 @@
     {"path": "cmake/MakoAllocator.cmake", "component": "repository-tooling", "category": "auxiliary", "lines": 172, "nloc": 160, "pub_hits": 0},
     {"path": "cmake/MasstreeEngine.cmake", "component": "repository-tooling", "category": "auxiliary", "lines": 35, "nloc": 35, "pub_hits": 0},
     {"path": "cmake/MasstreeTransaction.cmake", "component": "repository-tooling", "category": "auxiliary", "lines": 43, "nloc": 40, "pub_hits": 0},
-    {"path": "cmake/NativeStorage.cmake", "component": "repository-tooling", "category": "auxiliary", "lines": 266, "nloc": 254, "pub_hits": 0},
+    {"path": "cmake/NativeStorage.cmake", "component": "repository-tooling", "category": "auxiliary", "lines": 268, "nloc": 256, "pub_hits": 0},
     {"path": "cmake/RocksdbRuntime.cmake", "component": "repository-tooling", "category": "auxiliary", "lines": 61, "nloc": 61, "pub_hits": 0},
     {"path": "config/1leader_2followers/generator.py", "component": "repository-tooling", "category": "auxiliary", "lines": 80, "nloc": 69, "pub_hits": 0},
     {"path": "config/1leader_2followers/raft_generator.py", "component": "repository-tooling", "category": "auxiliary", "lines": 88, "nloc": 76, "pub_hits": 0},
@@ -6053,7 +6053,7 @@
     {"path": "scripts/ci/install_rust_toolchain.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 30, "nloc": 27, "pub_hits": 0},
     {"path": "scripts/ci/prepare_checkout.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 7, "nloc": 7, "pub_hits": 0},
     {"path": "scripts/ci/run_native_sanitizer_tests.py", "component": "repository-tooling", "category": "tests", "lines": 109, "nloc": 104, "pub_hits": 0},
-    {"path": "scripts/ci/run_rust_sto_sanitizer.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 876, "nloc": 827, "pub_hits": 0},
+    {"path": "scripts/ci/run_rust_sto_sanitizer.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 886, "nloc": 836, "pub_hits": 0},
     {"path": "scripts/ci/select_gates.py", "component": "repository-tooling", "category": "auxiliary", "lines": 124, "nloc": 117, "pub_hits": 0},
     {"path": "scripts/ci/share_rocksdb.py", "component": "repository-tooling", "category": "auxiliary", "lines": 94, "nloc": 85, "pub_hits": 0},
     {"path": "scripts/ci/test_select_gates.py", "component": "repository-tooling", "category": "tests", "lines": 72, "nloc": 69, "pub_hits": 0},

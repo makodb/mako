@@ -9,22 +9,24 @@
 # (permuter, version, keylenx, and others), then use a version-counter retry to
 # discard inconsistent observations. That is the algorithm's intended x86
 # implementation model, but the later retry does not make the plain C++ races
-# language-defined. Filename-wide suppressions can also hide a new race in the
-# same frames, so every TSan pass is qualified by this reviewed debt.
+# language-defined. Even race_top can hide new races in the same headers.
 
-# Masstree internal lock-free traversal / split / remove paths.
-race:masstree_insert.hh
-race:masstree_remove.hh
-race:masstree_split.hh
-race:masstree_struct.hh
-race:masstree_scan.hh
-race:masstree_tcursor.hh
-race:masstree_get.hh
-race:nodeversion.hh
-race:kpermuter.hh
+# Match only the top frame of either conflicting access.
+race_top:masstree_insert.hh
+race_top:masstree_struct.hh
+race_top:masstree_scan.hh
+race_top:masstree_tcursor.hh
+race_top:masstree_get.hh
+race_top:nodeversion.hh
+race_top:kpermuter.hh
 
 # Compiler intrinsics for fence / relax — surfaced incidentally.
-race:masstree/compiler.hh
+race_top:masstree/compiler.hh
+
+# Finding 4's split and removal paths also access leaf links in helpers
+# (btree_leaflink.hh), so keep the original any-frame matches for these two.
+race:masstree_remove.hh
+race:masstree_split.hh
 
 # The src/mako/spinlock.h entries that used to live here were
 # removed once the spinlock was migrated to std::atomic<uint32_t>

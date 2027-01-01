@@ -284,9 +284,11 @@ make TSan happy and the code portable to weakly-ordered hardware
 without surprises, at zero cost on x86. It is a non-trivial refactor
 across the upstream headers.
 
-For the test infrastructure, these are scoped out by
-`src/masstree/tsan_suppressions.txt` at the source-file granularity
-so that real new races elsewhere still surface.
+With C++ line tables, the Rust STO TSan job now honors the previously
+ineffective filename rules in `src/masstree/tsan_suppressions.txt`,
+with eight `race_top` rules limited to the top frame of either access
+and two `race` rules that can suppress any report containing a frame
+from `masstree_split.hh` or `masstree_remove.hh`.
 
 ---
 
