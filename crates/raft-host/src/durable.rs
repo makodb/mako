@@ -217,13 +217,32 @@ impl Opened {
     }
 }
 
+// Checkpoint workers can write an unselected reference without access to
+// the journal. Only Disk::persist can select it and trim the prefix.
+#[derive(Clone)]
+pub(crate) struct ImageStore {
+    pub fs: Arc<dyn StoreFs>,
+    path: PathBuf,
+}
+impl ImageStore {
+    pub fn save_image(&self, position: Position, reference: &[u8]) -> Result<String, String> {
+        raft_store::images::write(
+            &*self.fs,
+            &self.path.join("images"),
+            position.index,
+            position.term,
+            reference,
+        )
+        .map_err(|error| error.to_string())
+    }
+}
+
 pub(crate) struct Disk {
     pub history: crate::history::History,
     pub bootstrap: Membership,
     pub sequence: u64,
     pub state: SavedState<Command>,
-    pub fs: Arc<dyn StoreFs>,
-    pub path: PathBuf,
+    pub images: ImageStore,
     log: RocksLog,
 }
 impl Disk {
@@ -285,8 +304,7 @@ impl Disk {
                 bootstrap,
                 sequence: log.journal.sequence,
                 state,
-                fs,
-                path: cfg.directory.clone(),
+                images: ImageStore { fs, path: cfg.directory.clone() },
                 log,
             },
             verified,
@@ -348,16 +366,6 @@ impl Disk {
         self.sequence = self.log.journal.sequence;
         self.state.apply(record)?;
         Ok(())
-    }
-    pub fn save_image(&self, position: Position, reference: &[u8]) -> Result<String, String> {
-        raft_store::images::write(
-            &*self.fs,
-            &self.path.join("images"),
-            position.index,
-            position.term,
-            reference,
-        )
-        .map_err(|error| error.to_string())
     }
     pub fn cumulative_fingerprint(&self, at: Position) -> Option<[u8; 32]> {
         if crate::inspection::term(&self.log.journal.state, at.index) != Some(at.term) {

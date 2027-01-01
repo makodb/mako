@@ -5,7 +5,7 @@ use mako_rocksdb::{HistoryOptions, HistoryWindow, MakoTimestamp};
 use mako_runtime::{
     gateway_client::{GatewayClient, SessionKey},
     rpc::Network,
-    wire::ErrorCode,
+    wire::{self, ErrorCode},
 };
 use std::{process::Command, sync::Arc};
 
@@ -75,6 +75,78 @@ fn cleaned(db: &DB, older: MakoTimestamp) -> MakoTimestamp {
             return status.cutoff;
         }
         assert!(Instant::now() < until, "cleanup stalled: {status:?}");
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+// Only resend the original intent while the SDK still has the same
+// unacknowledged request. In particular a terminal abort spends its number.
+fn numbered<T: std::fmt::Debug>(
+    db: &DB,
+    client: &mut GatewayClient,
+    step: &str,
+    send: impl Fn(&mut GatewayClient) -> wire::Result<T>,
+) -> ((SessionKey, u64), T) {
+    let until = Instant::now() + WAIT;
+    let request = client
+        .request_id()
+        .unwrap_or_else(|e| panic!("{step} request ID: {e}"));
+    loop {
+        let reply = send(client);
+        assert!(
+            Instant::now() < until,
+            "{step} #{} deadline: {reply:?}",
+            request.1
+        );
+        let error = match reply {
+            Ok(value) => return (request, value),
+            Err(error) => error,
+        };
+        eprintln!("{step} #{}: {error}", request.1);
+        eprintln!("replica: {:?}", db.replica_status());
+        assert!(
+            matches!(
+                error.code,
+                ErrorCode::Unknown | ErrorCode::Busy | ErrorCode::RouteChanged
+            ),
+            "{step}: {error}"
+        );
+        assert_eq!(client.request_id().unwrap(), request, "{step}: {error}");
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+// With two voters a stalled journal can cost the founder its term. Only
+// retry the read, and use the voter that admitted it for the following work.
+fn capture<'a>(first: &'a DB, second: &'a DB) -> (&'a DB, &'a DB, MakoTimestamp) {
+    let until = Instant::now() + WAIT;
+    loop {
+        for (current, other) in [(first, second), (second, first)] {
+            if !current.ready() {
+                continue;
+            }
+            match current.snapshot().timestamp() {
+                Ok(time) => return (current, other, time),
+                Err(e) => {
+                    eprintln!("timestamp after learner stop: {e}");
+                    eprintln!(
+                        "replicas: {:?}, {:?}",
+                        current.replica_status(),
+                        other.replica_status()
+                    );
+                    assert!(
+                        matches!(e.kind(), ErrorKind::TryAgain | ErrorKind::Busy),
+                        "{e}"
+                    );
+                }
+            }
+        }
+        assert!(
+            Instant::now() < until,
+            "timestamp deadline: {:?}, {:?}",
+            first.replica_status(),
+            second.replica_status()
+        );
         thread::sleep(Duration::from_millis(20));
     }
 }
@@ -173,12 +245,16 @@ fn exercise(resume: bool, masstree: bool) {
         .unwrap();
 
     let mut client = GatewayClient::connect(address, WAIT).unwrap();
-    client.put(gateway_target(), b"obsolete", b"old").unwrap();
-    let saved = client.request_id().unwrap();
-    assert_eq!(saved.1, 2);
-    assert!(client
-        .insert(gateway_target(), b"once", b"original")
-        .unwrap());
+    let (initial, ()) = numbered(&first, &mut client, "put obsolete", |client| {
+        client.put(gateway_target(), b"obsolete", b"old")
+    });
+    assert_eq!(initial.1, 1);
+    let (saved, inserted) = numbered(&first, &mut client, "insert once", |client| {
+        client.insert(gateway_target(), b"once", b"original")
+    });
+    assert_eq!(saved, (initial.0, 2));
+    assert!(inserted, "insert once #2 returned false");
+    assert_eq!(client.request_id().unwrap(), (saved.0, 3));
     drop(client);
     let pin = first.snapshot();
     let time = pin.timestamp().unwrap();
@@ -209,31 +285,42 @@ fn exercise(resume: bool, masstree: bool) {
     drop(third);
     // A stopped learner cannot serve the old row or vote. Writes and
     // cleanup on the two current voters continue while it is away.
-    let another = first.snapshot().timestamp().unwrap();
+    let (current, other, another) = capture(&first, &second);
+    let status = current.replica_status().unwrap();
+    assert_eq!(status.voters, [1, 2]);
+    assert_eq!(status.learners, [3]);
+    let voter = status.replica_id.unwrap();
+    eprintln!(
+        "timestamp after learner stop: voter {voter}, term {}",
+        status.term
+    );
     let mut extra = GatewayClient::connect(
         three
             .peers
             .iter()
-            .find(|p| p.id == 1)
+            .find(|p| p.id == voter)
             .unwrap()
             .transaction_address
             .clone(),
         WAIT,
     )
     .unwrap();
-    extra
-        .put(gateway_target(), b"gap", b"after learner stop")
-        .unwrap();
+    numbered(current, &mut extra, "put gap", |client| {
+        client.put(gateway_target(), b"gap", b"after learner stop")
+    });
     drop(extra);
-    assert!(cleaned(&first, another) > after);
+    assert!(cleaned(current, another) > after);
     let third = join(&three, &root.path(3), 3);
-    caught_up(&first, &third, three.membership_index);
-    assert_eq!(promote(&first, 3).voters, [1, 2, 3]);
-    let cut = wait_for_automatic_cut(&first, &[&second, &third]);
+    caught_up(current, &third, three.membership_index);
+    assert_eq!(promote(current, 3).voters, [1, 2, 3]);
+    let cut = wait_for_automatic_cut(current, &[other, &third]);
     assert!(cut > three.membership_index);
+    // Always lose the founder. Voter 2 may already have won a later term
+    // while the learner was installing its first image.
     crash_handle(first);
 
     let next = survivor(&second, &third);
+    assert!(next.check_authority(WAIT).unwrap().term > two.term);
     assert_eq!(next.resolve(id).unwrap(), Outcome::Commit);
     retry(next, saved);
     assert_eq!(next.get(b"obsolete").unwrap(), None);
@@ -315,6 +402,16 @@ fn exercise(resume: bool, masstree: bool) {
     crash_handle(voters);
 
     let (expected, records) = retained(&root.path(1), head, applied.cutoff);
+    // Cleanup may have removed the original version. Its successor's row
+    // generation still counts both the insert and the single overwrite.
+    let mut once = expected
+        .rows
+        .iter()
+        .filter(|((_, key, _), _)| key == b"once");
+    let (_, row) = once.next().expect("missing once after restart");
+    assert_eq!(&row[20..28], &2_u64.to_be_bytes());
+    assert_eq!(&row[28..], b"\x01replacement");
+    assert!(once.next().is_none(), "extra version of once after cleanup");
     assert_eq!(
         expected
             .rows

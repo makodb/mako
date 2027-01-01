@@ -1001,6 +1001,8 @@ struct Machine {
     #[cfg(feature = "test-hooks")]
     pause_retirement: Mutex<Option<PositionHook>>,
     #[cfg(feature = "test-hooks")]
+    pause_reference: Mutex<Option<PositionHook>>,
+    #[cfg(feature = "test-hooks")]
     pause_apply_reply: Mutex<Option<PositionHook>>,
     pause_seal: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
     fail_seal: AtomicBool,
@@ -1023,6 +1025,8 @@ impl Machine {
             pause_checkpoint: Mutex::new(None),
             #[cfg(feature = "test-hooks")]
             pause_retirement: Mutex::new(None),
+            #[cfg(feature = "test-hooks")]
+            pause_reference: Mutex::new(None),
             #[cfg(feature = "test-hooks")]
             pause_apply_reply: Mutex::new(None),
             pause_seal: Mutex::new(None),
@@ -1063,6 +1067,12 @@ fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 impl StateMachine for Machine {
+    #[cfg(feature = "test-hooks")]
+    fn before_checkpoint_reference(&self, position: Position) {
+        if let Some(pause) = self.pause_reference.lock().take() {
+            pause(position);
+        }
+    }
     #[cfg(feature = "test-hooks")]
     fn before_retire_checkpoint(&self, position: Position) {
         if let Some(pause) = self.pause_retirement.lock().take() {
@@ -1602,6 +1612,49 @@ fn checkpoint_keeps_read_authority_and_defers_later_application() {
     assert_eq!(reopened.status().applied_bytes_since_checkpoint, 6);
     assert_eq!(machine.bytes(), b"firstsecond");
     reopened.shutdown();
+}
+
+#[cfg(feature = "test-hooks")]
+#[test]
+fn checkpoint_reference_io_does_not_block_a_fresh_quorum() {
+    let root = Directory::new();
+    let members = peers(2);
+    let machines = [1, 2].map(|n| Machine::open(root.0.join(format!("app-{n}"))));
+    let hosts = [1, 2].map(|n| {
+        let mut cfg = config(&root.0, 9532, n, &members, true);
+        cfg.election_timeout = Config::default().election_timeout;
+        Some(Host::start(cfg, machines[n as usize - 1].clone()).unwrap())
+    });
+    hosts[0].as_ref().unwrap().campaign().unwrap();
+    let (i, term) = agreed_leader(&hosts);
+    let leader = hosts[i].as_ref().unwrap();
+    let wait = Duration::from_secs(10);
+    let at = leader.read_barrier(term, wait).unwrap();
+    until(|| hosts.iter().flatten().all(|h| h.status().applied == at));
+
+    // Pause each voter in turn. A new ReadIndex needs a heartbeat sent
+    // and acknowledged after the pause, even on an otherwise idle group.
+    for (machine, host) in machines.iter().zip(hosts.iter().flatten()) {
+        let (started, paused) = std::sync::mpsc::channel();
+        let (resume, release) = std::sync::mpsc::channel();
+        *machine.pause_reference.lock() = Some(Box::new(move |cut| {
+            started.send(cut).unwrap();
+            release.recv_timeout(wait * 2).unwrap();
+        }));
+        std::thread::scope(|scope| {
+            let checkpoint = scope.spawn(|| host.checkpoint());
+            assert_eq!(paused.recv_timeout(wait).unwrap(), at);
+            let during = leader.read_barrier(term, wait);
+            assert!(host.status().checkpoint.index < at.index);
+            resume.send(()).unwrap();
+            assert_eq!(during.unwrap(), at);
+            assert_eq!(checkpoint.join().unwrap().unwrap(), at);
+            assert_eq!(current_leader(&hosts), Some((i, term)));
+        });
+    }
+    for host in hosts.into_iter().flatten() {
+        host.shutdown();
+    }
 }
 
 #[test]

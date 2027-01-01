@@ -1,5 +1,5 @@
 use crate::{
-    durable::{Disk, Opened},
+    durable::{Disk, ImageStore, Opened},
     membership_core::{self as policy, Recovery},
     snapshot::{self, Image, Incoming, Retirement},
     transport::{self, Job, ReplyToken, Tag},
@@ -62,7 +62,7 @@ pub(crate) enum Message {
     Inbound(Envelope, ReplyToken),
     Network(u64, u16, Tag, Result<Response, String>, Instant),
     Applied(Position, Result<(), String>),
-    Created(Result<Image, String>, CheckpointReply),
+    Created(Result<PreparedCheckpoint, CreationError>, CheckpointReply),
     Retired(Result<(), String>),
     Compacted(Result<Position, String>, CheckpointReply),
     Enroll(Position, [u8; 32], [u8; 32], mpsc::SyncSender<Result<(), HostError>>),
@@ -71,6 +71,32 @@ pub(crate) enum Message {
     Published(Image, Result<(), String>, ReplyToken),
     Checkpoint(CheckpointReply),
     Shutdown,
+}
+pub(crate) struct PreparedCheckpoint {
+    image: Image,
+    manifest: snapshot::Manifest,
+    reference: Result<String, String>,
+}
+pub(crate) enum CreationError {
+    Retry(String),
+    Invalid(String),
+}
+impl PreparedCheckpoint {
+    fn finish(
+        frozen: snapshot::Frozen,
+        machine: &dyn StateMachine,
+        previous: Option<&Image>,
+        store: &ImageStore,
+    ) -> Result<Self, CreationError> {
+        let image = frozen.finish(machine, previous).map_err(CreationError::Retry)?;
+        let manifest = image.manifest().map_err(CreationError::Invalid)?;
+        let bytes = crate::wire::encode(&image.reference).map_err(CreationError::Invalid)?;
+        #[cfg(feature = "test-hooks")]
+        machine.before_checkpoint_reference(image.reference.position);
+        // Even on a write error the group owns retirement of this generation.
+        let reference = store.save_image(image.reference.position, &bytes);
+        Ok(Self { image, manifest, reference })
+    }
 }
 enum Application {
     Compact(Image, CheckpointReply),
@@ -442,7 +468,7 @@ fn launch(
             // not block either the Raft loop or application of the suffix.
             let (retire, retiring) = mpsc::channel::<(Image, Retirement)>();
             let root = cfg.directory.clone();
-            let storage = disk.fs.clone();
+            let storage = disk.images.fs.clone();
             let completion = tx.clone();
             #[cfg(feature = "test-hooks")]
             let retirement_hook = machine.clone();
@@ -470,8 +496,9 @@ fn launch(
             let (application, app_rx) = mpsc::channel();
             let app_tx = tx.clone();
             let app_cfg = cfg.clone();
+            let images = disk.images.clone();
             let app_thread = match spawn_worker(format!("raft-apply-{}", cfg.group), move || {
-                application_loop(app_cfg, machine, app_rx, app_tx)
+                application_loop(app_cfg, machine, images, app_rx, app_tx)
             }) {
                 Ok(thread) => thread,
                 Err(e) => {
@@ -761,7 +788,7 @@ fn recover(
     // A crash can leave a synced reference before the atomic journal batch
     // or after authority but before retirement. Nothing is in flight yet.
     raft_store::images::cleanup_unnamed(
-        &*disk.fs, &cfg.directory.join("images"), saved.image.as_deref(),
+        &*disk.images.fs, &cfg.directory.join("images"), saved.image.as_deref(),
     ).map_err(|e| HostError::Storage(e.to_string()))?;
     Ok(Recovered {
         awaiting_image,
@@ -1329,18 +1356,20 @@ impl Group {
                 }
             }
             Message::Created(result, reply) => {
-                let image = match result {
-                    Ok(image) => image,
-                    Err(error) => return self.retry_checkpoint(error, reply),
+                let PreparedCheckpoint { image, manifest, reference } = match result {
+                    Ok(prepared) => prepared,
+                    Err(CreationError::Retry(error)) => return self.retry_checkpoint(error, reply),
+                    Err(CreationError::Invalid(error)) => return Err(error),
                 };
+                // The worker has no authority to select a cut. Check it against
+                // the live prefix after the potentially slow reference sync.
                 let position = image.reference.position;
-                let manifest = image.manifest()?;
                 if !crate::retention::publish_cut(self.disk.state.snap_index, position.index,
                     self.applied.index, self.disk.state.hard.commit,
                     self.disk.history.seal(position.index)? == manifest.seal) {
                     return Err("checkpoint outside applied prefix".into());
                 }
-                let name = match self.disk.save_image(position, &crate::wire::encode(&image.reference)?) {
+                let name = match reference {
                     Ok(name) => name,
                     Err(error) => {
                         self.queue_retirement(image, Retirement::Unpublished)?;
@@ -1446,6 +1475,7 @@ impl Group {
                 } else {
                     let name = self
                         .disk
+                        .images
                         .save_image(p, &crate::wire::encode(&image.reference)?)?;
                     if !self
                         .step(
@@ -2780,6 +2810,7 @@ impl Group {
 fn application_loop(
     cfg: Config,
     machine: Arc<dyn StateMachine>,
+    images: ImageStore,
     rx: mpsc::Receiver<Application>,
     tx: mpsc::SyncSender<Message>,
 ) {
@@ -2809,17 +2840,20 @@ fn application_loop(
                 let frozen = snapshot::freeze(&cfg.directory, cfg.group, position,
                     &*machine, &membership, origin, seal);
                 match frozen {
-                    Err(error) => Message::Created(Err(error), reply),
+                    Err(error) => Message::Created(Err(CreationError::Retry(error)), reply),
                     Ok(frozen) => {
                         let state = machine.clone();
+                        let store = images.clone();
                         let completed = tx.clone();
                         let response = reply.clone();
                         let thread = std::thread::Builder::new()
                             .name(format!("raft-checkpoint-{}", cfg.group))
                             .spawn(move || {
-                                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(||
-                                    frozen.finish(&*state, previous.as_ref())))
-                                    .unwrap_or_else(|_| Err("checkpoint worker panicked".into()));
+                                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                    PreparedCheckpoint::finish(frozen, &*state, previous.as_ref(), &store)
+                                })).unwrap_or_else(|_| Err(CreationError::Retry(
+                                    "checkpoint worker panicked".into(),
+                                )));
                                 let _ = completed.send(Message::Created(result, response));
                             });
                         match thread {
@@ -2827,7 +2861,7 @@ fn application_loop(
                                 sealing = Some(handle);
                                 continue;
                             }
-                            Err(e) => Message::Created(Err(e.to_string()), reply),
+                            Err(e) => Message::Created(Err(CreationError::Retry(e.to_string())), reply),
                         }
                     }
                 }

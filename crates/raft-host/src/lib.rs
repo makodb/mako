@@ -91,6 +91,9 @@ pub trait StateMachine: Send + Sync + 'static {
     /// Let the protocol suite hold retirement I/O after the last lease leaves.
     #[cfg(feature = "test-hooks")]
     fn before_retire_checkpoint(&self, _position: Position) {}
+    /// Let the protocol suite pause the reference write before journal selection.
+    #[cfg(feature = "test-hooks")]
+    fn before_checkpoint_reference(&self, _position: Position) {}
     /// Publish a newly bound application before a second entry, address change
     /// or election can be saved. The journal lease is held throughout.
     fn complete_bootstrap(&self, _journal: [u8; 32]) -> Result<(), HostError> {
