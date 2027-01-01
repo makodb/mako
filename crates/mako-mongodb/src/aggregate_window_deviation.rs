@@ -51,7 +51,18 @@ impl MovingDeviation {
         }
     }
 
-    pub(super) fn value(&mut self, sample: bool) -> Bson {
+    // The removable window exposes a BSON integer only for a singleton
+    // population. Equal observations in a larger frame still yield a double.
+    pub(super) fn window_value(&mut self, sample: bool) -> Bson {
+        let value = self.value(sample);
+        if self.count == 1 && matches!(value, Bson::Double(_)) {
+            Bson::Int32(0)
+        } else {
+            value
+        }
+    }
+
+    fn value(&mut self, sample: bool) -> Bson {
         let degrees = self.count - i64::from(sample);
         if degrees <= 0 || self.nonfinite != 0 {
             return Bson::Null;

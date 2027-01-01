@@ -119,7 +119,9 @@ impl Request {
                 ));
             }
             if matches!(name, "killAllSessions" | "killAllSessionsByPattern") {
-                targets = Some(Targets::parse(name, command.get(name))?);
+                let selected = Targets::parse(name, command.get(name))?;
+                selected.validate_command()?;
+                targets = Some(selected);
             }
             if name == "killSessions" {
                 let prefix = "KillSessionsCmd.killSessions";
@@ -189,6 +191,33 @@ pub(crate) fn help(name: &str) -> Document {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_patterns_require_explicit_owners_and_null_lists_do_not_widen_selection() {
+        let parse = |patterns: Vec<Document>| {
+            Request::parse(
+                &doc! {"killAllSessionsByPattern":patterns,"$db":"admin"},
+                "killAllSessionsByPattern",
+            )
+        };
+        let selected = Id::new();
+        let other = Id::new();
+        let mut incomplete = other.to_document();
+        incomplete.remove("uid");
+        let complete = doc! {"lsid": selected.to_document()};
+        let error = parse(vec![complete.clone(), doc! {"lsid":incomplete}])
+            .err()
+            .unwrap();
+        assert_eq!(error.code, 40414);
+        for key in ["users", "roles"] {
+            let empty = doc! {key:Bson::Null};
+            assert!(!parse(vec![empty.clone()]).unwrap().kills(&selected));
+            let request = parse(vec![empty, complete.clone()]).unwrap();
+            assert!(request.kills(&selected));
+            assert!(!request.kills(&other));
+        }
+    }
+
     fn unhex(value: &str) -> Vec<u8> {
         value
             .as_bytes()

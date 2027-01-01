@@ -21,7 +21,14 @@ struct Options<'a> {
 }
 
 impl<'a> Options<'a> {
-    fn parse(operand: &'a Bson) -> Result<Self> {
+    fn parse(operand: &'a Bson, context: &Context) -> Result<Self> {
+        if context.api_strict() {
+            return Err(Error::new(
+                323,
+                "APIStrictError",
+                "$fill is not allowed with 'apiStrict: true' in API Version 1",
+            ));
+        }
         let spec = operand.as_document().ok_or_else(|| {
             Error::new(
                 9,
@@ -116,15 +123,57 @@ impl<'a> Options<'a> {
     }
 }
 
-pub(super) fn parse(operand: &Bson, context: &Context, allow_disk: bool) -> Result<Vec<Stage>> {
-    if context.api_strict() {
-        return Err(Error::new(
-            323,
-            "APIStrictError",
-            "$fill is not allowed with 'apiStrict: true' in API Version 1",
-        ));
+/// Expand the optional stage instructions into explicit window inputs.
+/// An empty sort pattern means stream order. The window builder accepts it
+/// for carry forward and requires exactly one sort key for interpolation.
+pub(super) fn expand(operand: &Bson, context: &Context, allow_disk: bool) -> Result<Vec<Stage>> {
+    let Some(spec) = operand.as_document() else {
+        return parse(operand, context, allow_disk);
+    };
+    let Ok(output) = spec.get_document("output") else {
+        return parse(operand, context, allow_disk);
+    };
+    let absent = |value: &Bson| matches!(value, Bson::Null | Bson::Undefined);
+    let empty = |value: &Bson| {
+        value.as_document().is_some_and(|target| {
+            target
+                .iter()
+                .all(|(key, arg)| key == "method" && absent(arg))
+        })
+    };
+    let stream_order = spec.get("sortBy").is_none_or(absent)
+        && output
+            .values()
+            .filter_map(Bson::as_document)
+            .any(|d| d.contains_key("method"));
+    if !stream_order && !output.values().any(empty) {
+        return parse(operand, context, allow_disk);
     }
-    let options = Options::parse(operand)?;
+    let active: Document = output
+        .iter()
+        .filter(|(_, target)| !empty(target))
+        .map(|(field, target)| (field.clone(), target.clone()))
+        .collect();
+    if active.is_empty() {
+        // A nonempty list of no-ops still validates the stage options.
+        Options::parse(operand, context)?.partition(context, false)?;
+        return Ok(Vec::new());
+    }
+    let mut stage = Document::new();
+    for (key, value) in spec {
+        if key != "output" {
+            stage.insert(key, value.clone());
+        }
+    }
+    stage.insert("output", active);
+    if stream_order {
+        stage.insert("sortBy", Document::new());
+    }
+    parse(&stage.into(), context, allow_disk)
+}
+
+pub(super) fn parse(operand: &Bson, context: &Context, allow_disk: bool) -> Result<Vec<Stage>> {
+    let options = Options::parse(operand, context)?;
     let output = options.output.ok_or_else(|| missing("$fill.output"))?;
     if output.is_empty() {
         return Err(Error::new(
@@ -203,6 +252,49 @@ pub(super) fn parse(operand: &Bson, context: &Context, allow_disk: bool) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn carry_uses_the_input_stream_and_skips_unassigned_targets() -> Result<()> {
+        use crate::aggregate::Pipeline;
+        let context = Context::default();
+        let carry = doc! {"$fill":{"output":{
+            "price":{"method":"locf"}, "unknown":{}, "unused":{"method":null}
+        }}};
+        for ordered in [false, true] {
+            let mut stages = Vec::new();
+            if ordered {
+                stages.push(doc! {"$sort":{"seq":1}}.into());
+            }
+            stages.push(carry.clone().into());
+            let mut pipeline = Pipeline::parse_external(&stages, &context, false)?;
+            let mut input = [
+                doc! {"seq":8,"price":19},
+                doc! {"seq":4},
+                doc! {"seq":2,"price":11},
+            ]
+            .into_iter();
+            let (rows, more) = pipeline.page_external(9, || Ok(input.next()))?;
+            assert!(!more);
+            assert_eq!(rows.len(), 3);
+            assert_eq!(
+                rows[1],
+                doc! {"seq":4,"price": if ordered { 11 } else { 19 }}
+            );
+        }
+        let expand_output = |output| {
+            let stage = doc! {"output":output};
+            expand(&stage.into(), &context, false)
+        };
+        assert!(expand_output(doc! {"skip":{}})?.is_empty());
+        assert_eq!(expand_output(doc! {}).err().unwrap().code, 6050203);
+        assert_eq!(
+            expand_output(doc! {"bad":{"other":7}}).err().unwrap().code,
+            40415
+        );
+        let mixed = doc! {"price":{"method":"locf"},"cost":{"method":"linear"}};
+        assert_eq!(expand_output(mixed).err().unwrap().code, 605001);
+        Ok(())
+    }
 
     #[test]
     fn fill_methods_require_order_and_value_replacement_does_not() {

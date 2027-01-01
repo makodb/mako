@@ -16,7 +16,7 @@ use std::{
 pub(crate) const COMPACT_HELP: &str = "compact collection\nwarning: this operation has blocking behaviour and is slow. You can cancel with killOp()\n{ compact : <collection_name>, [dryRun:<bool>], [force:<bool>], [freeSpaceTargetMB:<int64_t>] }\n  dryRun - runs only the estimation phase of the compact operation\n  force - allows to run on a replica set primary\n  freeSpaceTargetMB - minimum amount of space recoverable for compaction to proceed\n";
 pub(crate) const AUTO_HELP: &str = "enable auto compaction for a database\nwarning: compact operation has blocking behaviour and is slow, enabling auto compact will allow compact to run on any collection at any time. You can cancel by disabling auto compact.\n{ autoCompact : <bool>, [freeSpaceTargetMB:<int64_t>], [runOnce:<bool>] }\n  freeSpaceTargetMB - minimum amount of space recoverable for compaction to proceed\n  runOnce - executes compaction on the database only once\n";
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct Settings {
     target_mb: i64,
     once: bool,
@@ -149,8 +149,18 @@ impl Store {
             return Ok(doc! {"help":format!("help for: autoCompact {AUTO_HELP}"),"ok":1.0});
         }
         crate::operation::set_deadline(req.options(true)?);
-        self.compactor
-            .configure(options.enabled.expect("required"), options.settings)?;
+        if let Err(active) = self
+            .compactor
+            .configure(options.enabled.expect("required"), options.settings)
+        {
+            // A repeat with the same effective settings does not start
+            // another pass. Reconfiguration still requires a disable.
+            if active != options.settings {
+                return Err(Error::bad_value(
+                    "Failed to configure auto compact, please double check it is not already enabled. 22: Invalid argument",
+                ));
+            }
+        }
         Ok(doc! {"ok":1.0})
     }
 }
@@ -261,16 +271,15 @@ pub(super) struct Compactor {
 }
 
 impl Compactor {
-    fn configure(&self, enabled: bool, settings: Settings) -> Result<()> {
+    // Report the settings that prevented a new pass while holding the lock.
+    fn configure(&self, enabled: bool, settings: Settings) -> std::result::Result<(), Settings> {
         let mut active = self.active.lock().unwrap_or_else(|e| e.into_inner());
         if !enabled {
             if let Some(pass) = active.take() {
                 pass.disabled.store(true, Ordering::Release);
             }
-        } else if active.is_some() {
-            return Err(Error::bad_value(
-                "stop active background compaction before enabling it again",
-            ));
+        } else if let Some(pass) = active.as_ref() {
+            return Err(pass.settings);
         } else {
             *active = Some(Arc::new(Pass {
                 settings,
@@ -364,6 +373,29 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn identical_auto_compact_commands_reuse_the_active_pass() {
+        let store = Store::in_memory().unwrap();
+        let enable = doc! {"autoCompact":true, "freeSpaceTargetMB":37, "$db":"admin"};
+        store.auto_compact(&enable, None).unwrap();
+        let pass = store.compactor.active.lock().unwrap().clone().unwrap();
+        let mut retry = enable;
+        retry.insert("runOnce", false);
+        store.auto_compact(&retry, None).unwrap();
+        retry.insert("runOnce", true);
+        assert_eq!(store.auto_compact(&retry, None).unwrap_err().code, 2);
+        assert!(Arc::ptr_eq(
+            &pass,
+            store.compactor.active.lock().unwrap().as_ref().unwrap()
+        ));
+        assert!(!pass.disabled.load(Ordering::Acquire));
+        store
+            .auto_compact(&doc! {"autoCompact":false, "$db":"admin"}, None)
+            .unwrap();
+        store.auto_compact(&retry, None).unwrap();
+        assert!(pass.disabled.load(Ordering::Acquire));
+    }
 
     #[test]
     fn disabling_then_reenabling_does_not_let_an_old_pass_clear_new_settings() {

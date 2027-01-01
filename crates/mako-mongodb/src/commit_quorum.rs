@@ -144,3 +144,31 @@ pub(crate) fn execute(
     })?;
     Ok(doc! {"ok": 1.0})
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quorum_changes_distinguish_absent_namespaces_from_absent_builds() {
+        let store = Store::in_memory().unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                tx.create_collection("inventory", "aisles")
+            })
+            .unwrap();
+        let mut change = |collection: &str| {
+            let cmd = doc! {"setIndexCommitQuorum":collection, "indexNames":["shelf","sku"],
+            "commitQuorum":"majority", "$db":"inventory"};
+            execute(&store, &mut worker, &cmd, None).unwrap_err()
+        };
+        for missing in ["storage.$bin", &"shelf".repeat(60)] {
+            assert_eq!(change(missing).code, 26);
+        }
+        assert_eq!(change(".aisles").code, 73);
+        let absent = change("aisles");
+        assert_eq!(absent.code, 27);
+        assert_eq!(absent.message, b"Cannot find an index build on collection 'inventory.aisles' with the provided index names");
+    }
+}

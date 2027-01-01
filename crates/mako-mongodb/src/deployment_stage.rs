@@ -7,10 +7,31 @@ use crate::{
     expression_value::Value,
 };
 use bson::{spec::BinarySubtype, Bson, Document};
+use std::cell::Cell;
 
 const CHANGE: &str = "$changeStream";
 const DISTRIBUTION: &str = "$shardedDataDistribution";
 pub(crate) const SPLIT: &str = "$changeStreamSplitLargeEvent";
+
+// Preliminary validation also visits nested pipelines and stored views.
+// Keep the startup setting local to the engine serving this command.
+thread_local! {
+    static RANK_FUSION: Cell<bool> = const { Cell::new(false) };
+}
+
+pub(crate) struct RankFusionScope(bool);
+
+impl RankFusionScope {
+    pub(crate) fn enter(enabled: bool) -> Self {
+        Self(RANK_FUSION.replace(enabled))
+    }
+}
+
+impl Drop for RankFusionScope {
+    fn drop(&mut self) {
+        RANK_FUSION.set(self.0);
+    }
+}
 
 fn check_distribution(operand: &Bson) -> Result<()> {
     if !operand.as_document().is_some_and(Document::is_empty) {
@@ -63,6 +84,11 @@ pub(crate) fn distribution<'a>(
 
 pub(crate) fn preliminary(name: &str, operand: &Bson) -> Result<()> {
     match name {
+        "$rankFusion" if !RANK_FUSION.get() => Err(Error::new(
+            224,
+            "QueryFeatureNotAllowed",
+            "$rankFusion is not allowed with the current configuration. You may need to enable the corresponding feature flag",
+        )),
         CHANGE if operand.as_document().is_none() => {
             let mut message =
                 b"$changeStream must take a nested object but found: $changeStream: ".to_vec();

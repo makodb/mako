@@ -149,7 +149,7 @@ impl Command {
         }
         let writes = matches!(
             name,
-            "appendOplogNote" | "setDefaultRWConcern" | "setUserWriteBlockMode" | "cleanupOrphaned"
+            "appendOplogNote" | "setDefaultRWConcern" | "cleanupOrphaned"
         );
         crate::operation::set_deadline(request.check_options(self.admin, writes)?);
         if name == "cleanupOrphaned" {
@@ -411,4 +411,26 @@ fn analyze(fields: &Fields<'_>) -> Result<()> {
         .as_string_bytes()
         .ok_or_else(|| wrong_type(path, &first.value, "string"))?;
     crate::query_controls::namespace(ns)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn write_block_mode_rejects_write_concern_after_help_before_deployment() {
+        let command = COMMANDS
+            .iter()
+            .find(|cmd| cmd.name == "setUserWriteBlockMode")
+            .unwrap();
+        let mut request = doc! {"setUserWriteBlockMode":1, "global":true, "$db":"admin"};
+        assert_eq!(command.execute(&request, None, false).unwrap_err().code, 20);
+        request.insert("writeConcern", doc! {"w":7});
+        assert_eq!(command.execute(&request, None, false).unwrap_err().code, 72);
+        request.insert("help", true);
+        assert!(command
+            .execute(&request, None, false)
+            .unwrap()
+            .contains_key("help"));
+    }
 }

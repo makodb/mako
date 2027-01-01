@@ -315,3 +315,41 @@ impl Context {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        document::{Context, Engine},
+        storage::Store,
+    };
+    use bson::{doc, Document};
+
+    #[test]
+    fn tailable_scans_ignore_index_bounds_but_still_validate_their_types() {
+        let mut context = Context::new(Engine::new(Store::in_memory().unwrap())).unwrap();
+        let mut run = |mut command: Document| {
+            command.insert("$db", "metrics");
+            context.execute(&command, 9)
+        };
+        let create = doc! {"create":"log", "capped":true, "size":8192};
+        assert_eq!(run(create).get_f64("ok"), Ok(1.0));
+        let insert = doc! {"insert":"log", "documents":[{"_id":12},{"_id":3},{"_id":88}]};
+        assert_eq!(run(insert).get_f64("ok"), Ok(1.0));
+        for bound in ["min", "max"] {
+            let mut find = doc! {"find":"log", "tailable":true, "filter":{"_id":{"$ne":3}}};
+            find.insert(bound, 16);
+            assert_eq!(run(find.clone()).get_i32("code"), Ok(14));
+            find.insert(bound, doc! {"_id":31});
+            let reply = run(find);
+            let cursor = reply.get_document("cursor").unwrap();
+            assert_ne!(cursor.get_i64("id").unwrap(), 0);
+            assert_eq!(
+                cursor.get_array("firstBatch").unwrap(),
+                &[
+                    bson::Bson::Document(doc! {"_id":12}),
+                    bson::Bson::Document(doc! {"_id":88}),
+                ]
+            );
+        }
+    }
+}

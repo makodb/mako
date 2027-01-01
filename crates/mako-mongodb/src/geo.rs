@@ -119,12 +119,6 @@ impl Predicate {
         if let Some(pair) = stored_pair(value).filter(|pair| pair.finite()) {
             return self.matches_pair(pair);
         }
-        // A planar predicate accepts legacy pairs only. GeoJSON points
-        // share their coordinate representation with pairs, so reject
-        // GeoJSON before the fast path that reads their coordinates.
-        if !matches!(self.shape, Shape::Cap(..) | Shape::Geometry(_)) {
-            return Ok(false);
-        }
         let Some(object) = value.document() else {
             return Ok(false);
         };
@@ -135,6 +129,11 @@ impl Predicate {
         else {
             return Ok(false);
         };
+        // A stored Point can be projected onto the plane. Lines, areas and
+        // collections still require a spherical predicate.
+        if name != "Point" && !matches!(self.shape, Shape::Cap(..) | Shape::Geometry(_)) {
+            return Ok(false);
+        }
         if name == "Point" && object.get("crs").is_none() {
             return match object.get("coordinates").and_then(stored_pair) {
                 Some(p) if p.spherical().is_some() => self.matches_pair(p),
@@ -215,5 +214,54 @@ impl Predicate {
             }
         }
         Ok(!self.intersects && !parts.is_empty())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::expression_value::Value;
+    use bson::{bson, doc};
+
+    #[test]
+    fn planar_regions_read_stored_points_in_bson_and_pipeline_rows() {
+        for shape in [
+            bson!({"$box": [[12, -9], [18, -3]]}),
+            bson!({"$center": [[15, -6], 3]}),
+            bson!({"$polygon": [[10, -10], [20, -10], [15, 0]]}),
+        ] {
+            let source = doc! {"$geoWithin": &shape};
+            let predicate = Predicate::parse(&source, "$geoWithin", &shape).unwrap();
+            for (location, expected) in [
+                (bson!([15, -7]), true),
+                (bson!({"type": "Point", "coordinates": [15, -7, 40]}), true),
+                (
+                    bson!({"type": "Point", "coordinates": [15, -7],
+                        "crs": {"type": "name", "properties": {"name": "EPSG:4326"}}}),
+                    true,
+                ),
+                (bson!({"type": "Point", "coordinates": [15, -27]}), false),
+                (bson!({"type": "Point", "coordinates": [15]}), false),
+                (
+                    bson!({"type": "Point", "coordinates": [15, -7], "crs": {}}),
+                    false,
+                ),
+                (
+                    bson!({"type": "MultiPoint", "coordinates": [[15, -7]]}),
+                    false,
+                ),
+            ] {
+                let row = Value::from_bson(location.clone()).unwrap();
+                for view in [ValueView::Bson(&location), ValueView::Shared(&row)] {
+                    assert_eq!(
+                        predicate.matches(view).unwrap(),
+                        expected,
+                        "{shape:?} {location:?}"
+                    );
+                }
+            }
+        }
+        let invalid = bson!({"$box": [{"type":"Point","coordinates":[15,-7]},[20,3]]});
+        assert!(Predicate::parse(&doc! {"$geoWithin": &invalid}, "$geoWithin", &invalid).is_err());
     }
 }

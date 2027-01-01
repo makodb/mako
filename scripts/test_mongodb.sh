@@ -15,6 +15,12 @@ case "${1:-check}" in
     shift
     exec python3 -B tests/mongodb/contract/rust_units.py "$@"
     ;;
+  regressions)
+    # Captured replies and their companion tests have their own inventory,
+    # separate from the source-derived contract.
+    shift
+    exec python3 -B tests/mongodb/regressions.py "$@"
+    ;;
   native)
     # Structural Rust checks only. Historical captured-reply tests have no
     # role in assessing conformance to a source-derived specification.

@@ -20,7 +20,7 @@ def select(requested, path=MANIFEST):
     return list(requested) or names
 
 
-def run(requested, *, path=MANIFEST):
+def run(requested, *, path=MANIFEST, threads=1):
     names = select(requested, path)
     env = dict(os.environ)
     if fast := env.get("MAKO_MONGODB_FAST_TARGET_DIR"):
@@ -35,7 +35,7 @@ def run(requested, *, path=MANIFEST):
     listed = sorted(line.removesuffix(": test") for line in listing.stdout.splitlines() if line.endswith(": test"))
     if listed != sorted(names):
         raise ValueError(f"Rust test selection changed: {sorted(set(names) ^ set(listed))}")
-    result = subprocess.run([*args, "--test-threads=1", "--format=pretty"], env=env,
+    result = subprocess.run([*args, f"--test-threads={threads}", "--format=pretty"], env=env,
                             stdout=subprocess.PIPE, text=True)
     print(result.stdout, end="")
     result.check_returncode()

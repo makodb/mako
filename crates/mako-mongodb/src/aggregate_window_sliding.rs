@@ -95,7 +95,7 @@ impl Sliding {
                     total.value()?
                 }
             }
-            Self::Deviation { state, sample } => state.value(*sample),
+            Self::Deviation { state, sample } => state.window_value(*sample),
             Self::Covariance { state, sample } => state.value(*sample)?,
         })
     }
@@ -133,5 +133,39 @@ impl Sliding {
             }
         }
         self.value()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bson::{bson, Bson};
+
+    #[test]
+    fn singleton_population_uses_integer_zero_only_for_removable_deviation() {
+        let n = Value::from_bson(Bson::Int64(37)).unwrap();
+        let text = Value::from_bson(bson!("ignored")).unwrap();
+        let inf = Value::from_bson(Bson::Double(f64::INFINITY)).unwrap();
+        let mut pop = Sliding::moving("$stdDevPop", None).unwrap();
+        let mut sample = Sliding::moving("$stdDevSamp", None).unwrap();
+        let mut covariance = Sliding::covariance(false);
+        let pair = Value::from_bson(bson!([37, -11])).unwrap();
+        assert_eq!(
+            covariance.current(Some(&pair)).unwrap().scalar(),
+            Some(&Bson::Double(0.0))
+        );
+        assert_eq!(
+            sample.current(Some(&n)).unwrap().scalar(),
+            Some(&Bson::Null)
+        );
+        assert_eq!(pop.current(Some(&inf)).unwrap().scalar(), Some(&Bson::Null));
+        pop.change(&text, true).unwrap();
+        assert_eq!(pop.value().unwrap().scalar(), Some(&Bson::Null));
+        pop.change(&n, true).unwrap();
+        assert_eq!(pop.value().unwrap().scalar(), Some(&Bson::Int32(0)));
+        pop.change(&n, true).unwrap();
+        assert_eq!(pop.value().unwrap().scalar(), Some(&Bson::Double(0.0)));
+        pop.change(&n, false).unwrap();
+        assert_eq!(pop.value().unwrap().scalar(), Some(&Bson::Int32(0)));
     }
 }

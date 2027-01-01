@@ -1219,6 +1219,8 @@ impl Context {
         connection_id: i64,
     ) -> Document {
         let _scripts = crate::javascript::Scope::enter(self.engine.parameters.scripting);
+        let _fusion =
+            crate::deployment_stage::RankFusionScope::enter(self.engine.parameters.rank_fusion());
         let name = match command::command_name(command) {
             Ok(name) => name,
             Err(error) => return error.response(),
@@ -2993,10 +2995,8 @@ impl Context {
                 return self.first_batch(cursor, batch, more);
             }
         }
-        let (output, values) = out::Target::split(values, database, bypass_validation, &context)?;
-        if let (Some(target), Some(request)) = (&output, explain) {
-            target.check_explain(request.verbosity)?;
-        }
+        let (mut output, values) =
+            out::Target::split(values, database, bypass_validation, &context)?;
         // An untargeted pipeline has no executor or deferred publication.
         // Still parse its stages and cursor options before returning.
         let empty_source = collection.is_some() && crate::router::unregistered(database);
@@ -3008,6 +3008,17 @@ impl Context {
                 target.validate(&self.engine.store, &mut self.worker)?;
             }
         }
+        let terminal = if let (Some(target), Some(request)) = (&output, explain) {
+            let description = target.explain()?;
+            // A live $out cannot run under execution explain. Drop the
+            // writer and give the read pipeline just its terminal stage.
+            if target.check_explain(request.verbosity).is_err() {
+                output = None;
+            }
+            Some(description)
+        } else {
+            None
+        };
         let allow_disk = command
             .get_bool("allowDiskUse")
             .unwrap_or_else(|_| self.engine.parameters.allow_disk());
@@ -3249,7 +3260,6 @@ impl Context {
             pipeline.set_api_strict(context.api_strict());
             if let Some(request) = explain {
                 let description = input.describe(request)?;
-                let terminal = output.as_ref().map(|sink| sink.explain()).transpose()?;
                 let open = request.verbosity != crate::explain::Verbosity::QueryPlanner
                     && pipeline.needs_input();
                 if open {
@@ -3328,7 +3338,6 @@ impl Context {
                 let mut pipeline =
                     crate::aggregate::Pipeline::parse(&expanded, &context, allow_disk, &hint)?;
                 pipeline.set_api_strict(context.api_strict());
-                let terminal = output.as_ref().map(|sink| sink.explain()).transpose()?;
                 pipeline.explain(
                     tx,
                     (database, &source),
@@ -3691,13 +3700,15 @@ impl Context {
         {
             return self.find_view(command, explain);
         }
-        // Text queries validate min/max in the text planner.
-        let range = if text {
+        // Text queries validate min/max in the text planner. A tailable
+        // cursor scans the capped store in record order, so after the find
+        // field type checks there is no index range to construct.
+        let range = if text || tailable {
             None
         } else {
             crate::hint::FindRange::parse(command)?
         };
-        if range.is_some() && (tailable || proximity) {
+        if range.is_some() && proximity {
             return Err(Error::unsupported(
                 "find bounds require an ordinary index scan",
             ));

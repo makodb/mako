@@ -19,6 +19,8 @@ const CHECK_QUEUE: &str = "dbCheckMaxRunsOnQueue";
 const CHECK_RATE: &str = "maxDbCheckMBperSec";
 const DISK: &str = "allowDiskUseByDefault";
 const FCV: &str = "featureCompatibilityVersion";
+const FUSION_BASIC: &str = "featureFlagRankFusionBasic";
+const FUSION_FULL: &str = "featureFlagRankFusionFull";
 const LOG_LEVEL: &str = "logLevel";
 const COMPONENTS: &str = "logComponentVerbosity";
 const NO_TABLE_SCAN: &str = "notablescan";
@@ -56,6 +58,8 @@ pub(crate) struct Limits {
     promotion: std::sync::Mutex<raft_host::PromotionLimits>,
     verbosity: Verbosity,
     no_table_scan: AtomicBool,
+    fusion_basic: AtomicBool,
+    fusion_full: AtomicBool,
     check_log: AtomicI32,
     check_queue: AtomicI32,
     check_rate: AtomicI32,
@@ -84,6 +88,8 @@ impl Default for Limits {
             promotion: Default::default(),
             verbosity: Verbosity::default(),
             no_table_scan: AtomicBool::new(false),
+            fusion_basic: AtomicBool::new(false),
+            fusion_full: AtomicBool::new(false),
             check_log: AtomicI32::new(25),
             check_queue: AtomicI32::new(5),
             check_rate: AtomicI32::new(1),
@@ -245,6 +251,8 @@ impl Limits {
     }
     fn switch(&self, name: &str) -> Option<&AtomicBool> {
         match name {
+            FUSION_BASIC => Some(&self.fusion_basic),
+            FUSION_FULL => Some(&self.fusion_full),
             NO_TABLE_SCAN => Some(&self.no_table_scan),
             NOOPS => Some(&self.noops),
             TTL_BATCH => Some(&self.ttl_batch),
@@ -347,7 +355,7 @@ pub(crate) fn integer(name: &str, value: &Bson) -> Result<i32> {
         .ok_or_else(bounds)
 }
 
-const NAMES: [&str; 38] = [
+const NAMES: [&str; 40] = [
     DISK,
     "authenticationMechanisms",
     CHECK_LOG,
@@ -356,6 +364,8 @@ const NAMES: [&str; 38] = [
     "enableLocalhostAuthBypass",
     "enableTestCommands",
     FCV,
+    FUSION_BASIC,
+    FUSION_FULL,
     "localLogicalSessionTimeoutMinutes",
     COMPONENTS,
     LOG_LEVEL,
@@ -562,6 +572,11 @@ impl Parameters {
         self.flag(DISK).load(Ordering::Relaxed)
     }
 
+    pub(crate) fn rank_fusion(&self) -> bool {
+        self.limits.fusion_basic.load(Ordering::Relaxed)
+            && self.limits.fusion_full.load(Ordering::Relaxed)
+    }
+
     fn verbosity(&self) -> &Verbosity {
         self.router()
             .map_or(&self.limits.verbosity, |s| &s.verbosity)
@@ -646,6 +661,9 @@ impl Parameters {
                     Bson::Int32(self.limits.field(name).0.load(Ordering::Relaxed))
                 }
                 FCV => Bson::Document(doc! {"version":"8.0"}),
+                FUSION_BASIC | FUSION_FULL => {
+                    Bson::Document(doc! {"value":self.flag(name).load(Ordering::Relaxed)})
+                }
                 "disableLogicalSessionCacheRefresh" => Bson::Boolean(self.sessions.disable_refresh),
                 "enableTestCommands" => Bson::Boolean(self.sessions.enable_test_commands),
                 "localLogicalSessionTimeoutMinutes" => Bson::Int32(self.sessions.timeout_minutes),
@@ -926,6 +944,54 @@ mod tests {
         assert_eq!(command(capped).get_f64("ok"), Ok(1.0));
         let filtered = doc! {"find":"events","filter":{"v":1}};
         assert_eq!(command(filtered).get_f64("ok"), Ok(1.0));
+    }
+
+    #[test]
+    fn rank_fusion_is_checked_before_parsing_the_stage_and_is_engine_local() {
+        for enabled in [false, true, false] {
+            let mut args = vec!["mako-mongodb", "--dbpath", "data"];
+            if enabled {
+                args.extend([
+                    "--setParameter",
+                    "featureFlagRankFusionBasic=true",
+                    "--setParameter",
+                    "featureFlagRankFusionFull=true",
+                ]);
+            }
+            let startup = Startup::parse(args.into_iter().map(str::to_owned).collect())
+                .unwrap()
+                .unwrap();
+            let engine = Engine::with_startup(Store::in_memory().unwrap(), startup);
+            let mut client = Context::new(engine).unwrap();
+            let flags = client.execute(
+                &doc! {
+                    "getParameter":1, FUSION_BASIC:1, FUSION_FULL:1, "$db":"admin"
+                },
+                7,
+            );
+            for name in [FUSION_BASIC, FUSION_FULL] {
+                assert_eq!(
+                    flags.get_document(name).unwrap().get_bool("value"),
+                    Ok(enabled)
+                );
+            }
+            let mut aggregate = |stage: Document| {
+                let cmd =
+                    doc! {"aggregate":"books", "pipeline":[stage], "cursor":{}, "$db":"catalogue"};
+                client.execute(&cmd, 7)
+            };
+            let malformed = aggregate(doc! {"$rankFusion":{"unrecognized":71}});
+            assert_eq!(malformed.get_i32("code"), Ok(if enabled { 2 } else { 224 }));
+            let valid = aggregate(doc! {"$rankFusion":{"input":{"pipelines":{
+                "recent":[{"$sort":{"published":-1}}]
+            }}}});
+            if enabled {
+                assert_eq!(valid.get_f64("ok"), Ok(1.0), "{valid:?}");
+            } else {
+                assert_eq!(valid.get_i32("code"), Ok(224));
+                assert!(!valid.contains_key("cursor"));
+            }
+        }
     }
 
     #[test]

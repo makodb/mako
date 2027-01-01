@@ -406,18 +406,22 @@ impl DocumentTransaction<'_> {
         quorum: &Bson,
     ) -> Result<()> {
         self.writable(database, collection)?;
-        let mut metadata = self.metadata(database, collection, false)?.ok_or_else(|| {
-            Error::new(
-                26,
-                "NamespaceNotFound",
-                format!("Collection '{database}.{collection}' was not found."),
-            )
-        })?;
+        // This command can only address an existing build. Resolve the
+        // catalog entry using lookup rules, including absent long names.
+        let mut metadata = self
+            .lookup_collection(database, collection)?
+            .ok_or_else(|| {
+                Error::new(
+                    26,
+                    "NamespaceNotFound",
+                    format!("Collection '{database}.{collection}' was not found."),
+                )
+            })?;
         let missing = || {
             Error::new(
                 27,
                 "IndexNotFound",
-                format!("No matching index build on collection '{database}.{collection}'"),
+                format!("Cannot find an index build on collection '{database}.{collection}' with the provided index names"),
             )
         };
         let requested: BTreeSet<&[u8]> = names.iter().map(Vec::as_slice).collect();

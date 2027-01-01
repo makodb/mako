@@ -14,6 +14,7 @@ use std::collections::BTreeSet;
 #[derive(Default)]
 pub(super) struct Targets {
     all: bool,
+    implicit_owner: bool,
     users: BTreeSet<[u8; 32]>,
     roles: BTreeSet<Name>,
     sessions: BTreeSet<Id>,
@@ -75,6 +76,17 @@ pub(crate) fn user_uid(entry: &Document, path: &str) -> Result<[u8; 32]> {
 }
 
 impl Targets {
+    pub(super) fn validate_command(&self) -> Result<()> {
+        // The wire pattern uses a full LogicalSessionId. Internal selection
+        // can resolve an implicit owner, but a command must supply it.
+        if self.implicit_owner {
+            return Err(missing(
+                "KillAllSessionsByPatternCmd.killAllSessionsByPattern.lsid.uid",
+            ));
+        }
+        Ok(())
+    }
+
     pub fn parse(name: &str, value: Option<&Bson>) -> Result<Self> {
         let path = if name == "killAllSessions" {
             "KillAllSessionsCmd.killAllSessions"
@@ -109,6 +121,14 @@ impl Targets {
                     "InvalidOptions",
                     "Specify one owner selector per pattern",
                 ));
+            }
+            // Null optional lists contribute no selected owners. Only an
+            // empty outer list selects all sessions.
+            if matches!(
+                entry.get("users").or_else(|| entry.get("roles")),
+                Some(Bson::Null | Bson::Undefined)
+            ) {
+                return Ok(());
             }
             if let Some(value) = entry.get("users") {
                 let path = format!("{path}.users");
@@ -153,12 +173,12 @@ impl Targets {
                     // A UUID-only selector inherits the current owner. Keep
                     // the full identifier so another owner's UUID cannot match.
                     let id = Id::parse_at(value, &prefix)?;
-                    if value
-                        .as_document()
-                        .and_then(|d| d.get("uid"))
-                        .is_some_and(|v| matches!(v, Bson::Null | Bson::Undefined))
-                    {
-                        return Err(missing(&format!("{prefix}.uid")));
+                    match value.as_document().and_then(|d| d.get("uid")) {
+                        None => self.implicit_owner = true,
+                        Some(Bson::Null | Bson::Undefined) => {
+                            return Err(missing(&format!("{prefix}.uid")));
+                        }
+                        _ => {}
                     }
                     if id.is_child() {
                         return Err(Error::new(

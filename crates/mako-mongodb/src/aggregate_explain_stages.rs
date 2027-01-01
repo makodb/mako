@@ -350,7 +350,7 @@ impl Pipeline {
             Stage::Unpack(u)=>u.explain()?,
             Stage::MeasurementDistance(d)=>d.explain(),
             Stage::Unwind(u)=>u.explain(),
-            Stage::Sample(sort)=>doc!{"$sample":{"size":sort.top.unwrap_or(0) as i64}},
+            Stage::Sample(sort)=>doc!{"$sample":{"size":sort.as_ref().and_then(|s| s.top).unwrap_or(0) as i64}},
             Stage::Skip(n)=>doc!{"$skip":*n as i64},
             Stage::Limit(n)=>doc!{"$limit":*n as i64},
             Stage::Sort(sort)=>{

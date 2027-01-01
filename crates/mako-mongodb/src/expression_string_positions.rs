@@ -30,8 +30,7 @@ impl Function {
         match self.operator {
             Operator::BytesLength => "$strLenBytes",
             Operator::CodePointLength => "$strLenCP",
-            Operator::LegacySubstring => "$substr",
-            Operator::BytesSubstring => "$substrBytes",
+            Operator::LegacySubstring | Operator::BytesSubstring => "$substrBytes",
             Operator::CodePointSubstring => "$substrCP",
             Operator::BytesIndex => "$indexOfBytes",
             Operator::CodePointIndex => "$indexOfCP",
@@ -169,7 +168,7 @@ impl Function {
             let length = numeric(length.as_ref(), 16035)?;
             let start = coerce_long(start)?;
             // Only the deprecated ASCII spelling defines this negative
-            // start case. Retain its identity across serialization.
+            // start case. Explain serializes both spellings as $substrBytes.
             if self.operator == Operator::LegacySubstring && start < 0 && text.is_ascii() {
                 return Value::from_bson(Bson::String(String::new()));
             }

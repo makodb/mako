@@ -125,7 +125,7 @@ enum Stage {
     Transform(Box<Transform>),
     Match(Query),
     Redact(Box<crate::expression::Redact>),
-    Sample(Box<sorting::Sorting>),
+    Sample(Option<Box<sorting::Sorting>>),
     Skip(u64),
     Limit(u64),
     Count { field: bson::FieldName, count: u64 },
@@ -538,11 +538,21 @@ impl Pipeline {
     }
 
     pub(crate) fn validate_view(values: &[Bson], context: &Context) -> Result<()> {
-        Self::parse_stages(values, context, true, true).map(|_| ())
+        Self::parse_source_stages(values, context, true).map(|_| ())
     }
 
     pub fn parse_external(values: &[Bson], context: &Context, allow_disk: bool) -> Result<Self> {
         Self::parse_mode(values, context, allow_disk, &Hint::None, false, None)
+    }
+
+    // A leading match on a collection (including an expanded view) becomes
+    // a query. The text index planner validates its alternative branches.
+    fn parse_source_stages(
+        values: &[Bson],
+        context: &Context,
+        allow_disk: bool,
+    ) -> Result<Vec<Stage>> {
+        Self::parse_stages_observed(values, context, allow_disk, true, false, |_| {})
     }
 
     fn parse_stages(
@@ -551,14 +561,22 @@ impl Pipeline {
         allow_disk: bool,
         collection_source: bool,
     ) -> Result<Vec<Stage>> {
-        Self::parse_stages_observed(
+        let stages = Self::parse_stages_observed(
             values,
             context,
             allow_disk,
             collection_source,
             false,
             |_| {},
-        )
+        )?;
+        // A stand-alone match cannot execute an index union.
+        if matches!(stages.first(), Some(Stage::Match(query)) if query.text_under_or()) {
+            return Err(Error::bad_value(
+                "$text cannot appear inside $or in an aggregation $match",
+            )
+            .before_execution());
+        }
+        Ok(stages)
     }
 
     fn parse_stages_observed(
@@ -644,7 +662,7 @@ impl Pipeline {
             }
             if name == "$fill" || name == "$setWindowFields" {
                 let expanded = if name == "$fill" {
-                    fill::parse(operand, context, allow_disk)?
+                    fill::expand(operand, context, allow_disk)?
                 } else {
                     window::parse(operand, context, allow_disk)?
                 };
@@ -700,7 +718,7 @@ impl Pipeline {
                 }
                 Some("$sample") => {
                     parsed_classic = true;
-                    Stage::Sample(Box::new(sample::parse(operand, allow_disk)?))
+                    Stage::Sample(sample::parse_stage(operand, allow_disk)?)
                 }
                 Some("$redact") => {
                     parsed_classic = true;
@@ -819,12 +837,6 @@ impl Pipeline {
                         Query::parse_unoptimized(&document, context)?
                     };
                     if query.text().is_some() {
-                        if query.text_under_or() {
-                            return Err(Error::bad_value(
-                                "$text cannot appear inside $or in an aggregation $match",
-                            )
-                            .before_execution());
-                        }
                         if index != 0 {
                             return Err(Error::new(
                                 17313,
@@ -970,7 +982,11 @@ impl Pipeline {
         filter: Option<Query>,
     ) -> Result<Self> {
         let source_stages = usize::from(!collection_source);
-        let mut stages = Self::parse_stages(values, context, allow_disk, collection_source)?;
+        let mut stages = if collection_source {
+            Self::parse_source_stages(values, context, allow_disk)?
+        } else {
+            Self::parse_stages(values, context, allow_disk, false)?
+        };
         let bucket_hint = timeseries::push_cardinality(&mut stages, context, allow_disk, hint)?;
         let bucket_hint = timeseries::push_filters(&mut stages, hint)?.or(bucket_hint);
         let mut pipeline = Self::from_stages_cached(
@@ -1023,7 +1039,7 @@ impl Pipeline {
         binding_names: &[bson::FieldName],
         filter: Option<Query>,
     ) -> Result<Self> {
-        let stages = Self::parse_stages(values, context, allow_disk, true)?;
+        let stages = Self::parse_source_stages(values, context, allow_disk)?;
         Self::from_stages_cached(
             stages,
             &Hint::None,
@@ -1506,6 +1522,16 @@ impl Pipeline {
         if replaying {
             pipeline.close_source(0);
         }
+        // An empty draw never pulls its input, even in a facet or an
+        // explain. Later stages can still produce output on end of input.
+        if let Some(index) = pipeline
+            .stages
+            .iter()
+            .rposition(|stage| matches!(stage, Stage::Sample(None)))
+        {
+            pipeline.close_source(index + 1);
+            return Ok(pipeline);
+        }
         if collection_source {
             pipeline.split_lookup_prefix()
         } else {
@@ -1572,7 +1598,7 @@ impl Pipeline {
                     match stage {
                         Stage::Unpack(unpack) => unpack.clear(),
                         Stage::Unwind(unwind) => unwind.clear(),
-                        Stage::Sort(sort) | Stage::Sample(sort) => sort.clear(),
+                        Stage::Sort(sort) | Stage::Sample(Some(sort)) => sort.clear(),
                         Stage::Group(group) => group.clear(),
                         Stage::BucketAuto(bucket) => bucket.clear(),
                         Stage::Densify(densify) => densify.clear(),
@@ -1612,7 +1638,7 @@ impl Pipeline {
                 Stage::Window(window) => window.next()?,
                 Stage::Facet(facet) => facet.next(),
                 Stage::RankFusion(fusion) => fusion.next(),
-                Stage::Sample(sort) => sort.next_sample()?,
+                Stage::Sample(Some(sort)) => sort.next_sample()?,
                 Stage::Union(union) => {
                     union.next(storage.as_mut().map(|(tx, db)| (&mut **tx, *db)))?
                 }
@@ -1658,7 +1684,9 @@ impl Pipeline {
                 // starts the right stream, including when the left was empty.
                 Stage::Union(_) => (),
                 Stage::Sample(sort) => {
-                    sample::push(sort, value)?;
+                    if let Some(sort) = sort {
+                        sample::push(sort, value)?;
+                    }
                     return Ok(None);
                 }
                 Stage::Redact(redact) => match redact.apply(&value)? {
@@ -2169,7 +2197,7 @@ impl Pipeline {
             let index = self.finish;
             self.finish += 1;
             match &mut self.stages[index] {
-                Stage::Sort(sort) | Stage::Sample(sort) => sort.finish()?,
+                Stage::Sort(sort) | Stage::Sample(Some(sort)) => sort.finish()?,
                 Stage::Group(group) => group.finish()?,
                 Stage::BucketAuto(bucket) => bucket.finish()?,
                 Stage::Densify(densify) => densify.finish()?,
@@ -2232,6 +2260,69 @@ mod tests {
         let unrelated = doc! {"$and": [text, {"$or": [{"_id": 2}, {"_id": 3}]}]};
         let stages = [Bson::Document(doc! {"$match": unrelated})];
         assert!(Pipeline::parse_stages(&stages, &Context::default(), false, true).is_ok());
+    }
+
+    #[test]
+    fn leading_text_match_plans_an_indexed_union_and_rejects_unindexed_branches() {
+        use crate::{document, storage::Store};
+        let engine = document::Engine::new(Store::in_memory().unwrap());
+        let mut context = document::Context::new(engine).unwrap();
+        let mut run = |mut cmd: Document| {
+            cmd.insert("$db", "catalogue");
+            context.execute(&cmd, 7)
+        };
+        for command in [
+            doc! {"insert":"books","documents":[
+            {"_id":14,"title":"astronomy"}, {"_id":27,"title":"navigation"},
+            {"_id":36,"title":"botany"}]},
+            doc! {"createIndexes":"books","indexes":[{"name":"title_search","key":{"title":"text"}}]},
+        ] {
+            assert_eq!(run(command).get_f64("ok"), Ok(1.0));
+        }
+        let mut search = |branch: Document| {
+            run(doc! {
+                "aggregate":"books","cursor":{},"pipeline":[
+                    {"$match":{"$or":[{"$text":{"$search":"astronomy"}},branch]}},
+                    {"$sort":{"_id":1}}, {"$project":{"_id":1}}]
+            })
+        };
+        for (branch, expected) in [
+            (doc! {"_id":27}, vec![doc! {"_id":14}, doc! {"_id":27}]),
+            (doc! {"_id":14}, vec![doc! {"_id":14}]),
+        ] {
+            let reply = search(branch);
+            let batch = reply
+                .get_document("cursor")
+                .unwrap()
+                .get_array("firstBatch")
+                .unwrap();
+            assert_eq!(
+                batch,
+                &expected.into_iter().map(Bson::Document).collect::<Vec<_>>()
+            );
+        }
+        assert_eq!(search(doc! {"edition":4}).get_i32("code"), Ok(291));
+        let view = run(doc! {
+            "create":"selected","viewOn":"books","pipeline":[{"$match":{"$and":[
+                {"_id":{"$gte":14}},
+                {"$or":[{"$text":{"$search":"navigation"}},{"_id":36}]}
+            ]}}]
+        });
+        assert_eq!(view.get_f64("ok"), Ok(1.0), "{view:?}");
+        let result = run(doc! {"find":"selected","projection":{"_id":1},"sort":{"_id":1}});
+        let batch = result
+            .get_document("cursor")
+            .unwrap()
+            .get_array("firstBatch")
+            .unwrap();
+        assert_eq!(
+            batch,
+            bson::bson!([{"_id":27},{"_id":36}]).as_array().unwrap()
+        );
+        let expression = run(doc! {"aggregate":"books","cursor":{},"pipeline":[
+            {"$match":{"$expr":{"$or":[{"$text":{"$search":"botany"}},false]}}}
+        ]});
+        assert_eq!(expression.get_i32("code"), Ok(168));
     }
 
     #[test]

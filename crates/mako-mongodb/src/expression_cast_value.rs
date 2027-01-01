@@ -161,7 +161,17 @@ pub(super) fn convert(input: &Value, target: Target, format: Option<Format>) -> 
     };
     let value = input.scalar().ok_or_else(unsupported_pair)?;
     if target.kind == 5 {
-        return binary(value, &target.subtype, format).and_then(Value::from_bson);
+        let mut output = binary(value, &target.subtype, format)?;
+        // Decoding a binary value preserves its source tag. Apply the
+        // requested BSON type to the wire bytes, including the embedded
+        // length of a deprecated byte array, after validating the target.
+        if let (Bson::Binary(_), Bson::Binary(data)) = (value, &mut output) {
+            if data.subtype == BinarySubtype::BinaryOld {
+                data.bytes = binary_bytes(data).into_owned();
+            }
+            data.subtype = BinarySubtype::from(binary_subtype(&target.subtype)? as u8);
+        }
+        return Value::from_bson(output);
     }
     let output = match target.kind {
         1 => Bson::Double(double(value)?),
@@ -178,7 +188,16 @@ pub(super) fn convert(input: &Value, target: Target, format: Option<Format>) -> 
             _ => return Err(unsupported_pair()),
         },
         9 => Bson::DateTime(date(value)?),
-        16 => Bson::Int32(integer(value, true)? as i32),
+        16 => {
+            // $convert checks a double before truncating it. Decimal128
+            // and the general integer coercion use the truncated value.
+            if let Bson::Double(n) = value {
+                if !(f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(n) {
+                    return Err(diagnostic::integer(value));
+                }
+            }
+            Bson::Int32(integer(value, true)? as i32)
+        }
         18 => Bson::Int64(integer(value, false)?),
         19 => match value {
             Bson::Decimal128(_) => value.clone(),
@@ -209,13 +228,6 @@ fn integer(value: &Bson, narrow: bool) -> Result<i64> {
     let number = match value {
         Bson::Boolean(value) => i64::from(*value),
         Bson::DateTime(value) if !narrow => value.timestamp_millis(),
-        Bson::Double(value) if narrow => {
-            let truncated = value.trunc();
-            if !(f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&truncated) {
-                return Err(diagnostic::integer(&Bson::Double(*value)));
-            }
-            truncated as i64
-        }
         value if value.as_string_bytes().is_some() => {
             let text = text(value)?;
             let parsed = if narrow {
@@ -389,21 +401,7 @@ fn date(value: &Bson) -> Result<DateTime> {
     })
 }
 
-fn binary(value: &Bson, subtype: &Value, format: Option<Format>) -> Result<Bson> {
-    let input = value.as_string_bytes();
-    let format = if input.is_some() {
-        Some(format.ok_or_else(|| {
-            failure(
-                4341115,
-                "Format must be speficied when converting from 'string' to 'binData'",
-            )
-        })?)
-    } else {
-        format
-    };
-    if input.is_none() && !matches!(value, Bson::Binary(_)) {
-        return Err(unsupported(bson_type_name(value), "binData"));
-    }
+fn binary_subtype(subtype: &Value) -> Result<i32> {
     let scalar = subtype
         .scalar()
         .filter(|n| crate::compare::rank(n) == 10)
@@ -428,8 +426,26 @@ fn binary(value: &Bson, subtype: &Value, format: Option<Format>) -> Result<Bson>
         7 => return Err(error(12910300)),
         _ => (),
     }
+    Ok(subtype)
+}
+
+fn binary(value: &Bson, subtype: &Value, format: Option<Format>) -> Result<Bson> {
+    let input = value.as_string_bytes();
+    let format = if input.is_some() {
+        Some(format.ok_or_else(|| {
+            failure(
+                4341115,
+                "Format must be speficied when converting from 'string' to 'binData'",
+            )
+        })?)
+    } else {
+        format
+    };
+    if input.is_none() && !matches!(value, Bson::Binary(_)) {
+        return Err(unsupported(bson_type_name(value), "binData"));
+    }
+    let subtype = binary_subtype(subtype)?;
     if matches!(value, Bson::Binary(_)) {
-        // In the 8.0 profile, an existing binary payload keeps its original subtype.
         return Ok(value.clone());
     }
     let format = format.unwrap();
@@ -553,6 +569,77 @@ fn validate_utf8(mut bytes: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn convert_relabels_existing_binary_bytes_and_preserves_the_old_length_prefix() -> Result<()> {
+        use crate::expression::{Context, Expression};
+        use bson::doc;
+
+        let cast = |source, bytes: Vec<u8>, tag| {
+            let input = Value::from_bson(Bson::Binary(Binary {
+                subtype: source,
+                bytes,
+            }))?;
+            let target = Target {
+                kind: 5,
+                subtype: Value::int32(tag),
+            };
+            convert(&input, target, None)?.materialize(1024)
+        };
+        assert_eq!(
+            cast(BinarySubtype::BinaryOld, vec![53, 24, 12], 194)?,
+            Bson::Binary(Binary {
+                subtype: BinarySubtype::UserDefined(194),
+                bytes: vec![3, 0, 0, 0, 53, 24, 12]
+            })
+        );
+        let uuid: Vec<u8> = (33..49).collect();
+        let expression = Expression::parse(&doc! {"$toUUID":"$token"}.into(), &Context::default())?
+            .optimize()?;
+        let root = Value::from_document(doc! {
+            "token":Binary { subtype: BinarySubtype::Generic, bytes: uuid.clone() }
+        })?;
+        let alias = expression
+            .evaluate(&root, None)?
+            .unwrap()
+            .materialize(1024)?;
+        assert_eq!(alias, cast(BinarySubtype::Generic, uuid.clone(), 4)?);
+        assert_eq!(
+            alias,
+            Bson::Binary(Binary {
+                subtype: BinarySubtype::Uuid,
+                bytes: uuid
+            })
+        );
+        assert_eq!(
+            cast(BinarySubtype::Generic, vec![], 97).unwrap_err().code,
+            4341107
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn convert_checks_the_double_range_before_truncating_to_int32() -> Result<()> {
+        let cast = |number| {
+            let input = Value::from_bson(Bson::Double(number))?;
+            let target = Target {
+                kind: 16,
+                subtype: Value::int32(0),
+            };
+            convert(&input, target, None)?.materialize(1024)
+        };
+        for limit in [i32::MIN, i32::MAX] {
+            let edge = f64::from(limit);
+            let sign = edge.signum();
+            assert_eq!(cast(edge + sign * 0.125).unwrap_err().code, 241);
+            assert_eq!(cast(edge)?, Bson::Int32(limit));
+            assert_eq!(
+                cast(edge - sign * 0.125)?,
+                Bson::Int32(limit - limit.signum())
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn binary_conversion_retains_existing_subtypes_after_target_validation() -> Result<()> {

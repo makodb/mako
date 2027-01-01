@@ -35,7 +35,8 @@ pub(super) struct Target {
 }
 
 impl Target {
-    // explain.output restricts execution statistics for $out only.
+    // A writing target is eligible for planning only. Execution explain
+    // replaces $out with a non-writing terminal description.
     pub(super) fn check_explain(&self, verbosity: crate::explain::Verbosity) -> Result<()> {
         if self.merge.is_none() && verbosity != crate::explain::Verbosity::QueryPlanner {
             return Err(Error::new(
@@ -567,6 +568,57 @@ mod tests {
                 assert_eq!(target.check_explain(mode).is_err(), out);
             }
         }
+    }
+
+    #[test]
+    fn out_execution_explain_reads_the_source_without_publishing_a_destination() {
+        use crate::document::{Context, Engine};
+        let mut client = Context::new(Engine::new(Store::in_memory().unwrap())).unwrap();
+        let mut run = |mut command: bson::Document| {
+            command.insert("$db", "library");
+            let reply = client.execute(&command, 5);
+            assert_eq!(reply.get_f64("ok"), Ok(1.0), "{reply:?}");
+            reply
+        };
+        run(doc! {"insert":"editions","documents":[{"_id":18},{"_id":36}]});
+        run(doc! {"insert":"archive","documents":[{"_id":207}]});
+        for mode in ["executionStats", "allPlansExecution"] {
+            for target in ["archive", "new_archive"] {
+                let reply = run(doc! {
+                    "explain":{"aggregate":"editions", "cursor":{}, "pipeline":[
+                        {"$match":{"_id":{"$gt":20}}}, {"$out":target}]},
+                    "verbosity":mode
+                });
+                let stages = reply.get_array("stages").unwrap();
+                let terminal = stages.last().unwrap().as_document().unwrap();
+                assert_eq!(
+                    terminal.get_document("$out").unwrap().get_str("coll"),
+                    Ok(target)
+                );
+                assert_eq!(terminal.get_i64("nReturned"), Ok(0));
+                assert_eq!(stages[0].as_document().unwrap().get_i64("nReturned"), Ok(1));
+            }
+        }
+        for (collection, expected) in [("editions", vec![18, 36]), ("archive", vec![207])] {
+            let reply = run(doc! {"find":collection,"sort":{"_id":1}});
+            let batch = reply
+                .get_document("cursor")
+                .unwrap()
+                .get_array("firstBatch")
+                .unwrap();
+            let ids: Vec<_> = batch
+                .iter()
+                .map(|v| v.as_document().unwrap().get_i32("_id").unwrap())
+                .collect();
+            assert_eq!(ids, expected);
+        }
+        let reply = run(doc! {"listCollections":1,"filter":{"name":"new_archive"}});
+        assert!(reply
+            .get_document("cursor")
+            .unwrap()
+            .get_array("firstBatch")
+            .unwrap()
+            .is_empty());
     }
 
     #[test]

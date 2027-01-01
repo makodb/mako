@@ -253,7 +253,7 @@ impl Union {
             if pending {
                 // Before cursor extraction a projection still precedes a
                 // following limit. Sorts and groups have zeroed metrics.
-                let parsed = Pipeline::parse_stages(&raw, &self.context, self.allow_disk, true)?;
+                let parsed = Pipeline::parse_source_stages(&raw, &self.context, self.allow_disk)?;
                 let mut pipeline = Pipeline::from_stages(parsed, &Hint::None, false, 0)?;
                 pipeline.explain_rows = Some(vec![0; pipeline.stages.len() + 1].into_boxed_slice());
                 let mut descriptions = pipeline.describe_pipeline(&nested, &raw)?;

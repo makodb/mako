@@ -45,6 +45,14 @@ fn failures_discard_heap_and_leave_the_next_evaluation_usable() {
 }
 
 #[test]
+fn indirect_cycles_reach_the_bson_depth_limit() {
+    let _scope = Scope::enter(true);
+    let cycle = "function(){const root = {links: []}; root.links.push(root); return root}";
+    assert_eq!(call(cycle, &[]).unwrap_err().code, 17279);
+    assert_eq!(call("return 43", &[]).unwrap(), Bson::Double(43.0));
+}
+
+#[test]
 fn field_names_and_bson_code_are_data() {
     let _scope = Scope::enter(true);
     let body =

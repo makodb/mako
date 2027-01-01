@@ -476,6 +476,33 @@ mod tests {
     }
 
     #[test]
+    fn substring_alias_has_the_byte_operator_plan_name() {
+        let context = super::super::Context::default();
+        for (input, canonical) in [
+            ("$substr", "$substrBytes"),
+            ("$substrBytes", "$substrBytes"),
+            ("$substrCP", "$substrCP"),
+        ] {
+            let spec = bson::doc! {input:["$description", 2, 11]};
+            let expr = Expression::parse(&spec.into(), &context)
+                .unwrap()
+                .optimize()
+                .unwrap();
+            let plan = expr
+                .serialize_for_plan()
+                .unwrap()
+                .materialize(1024)
+                .unwrap();
+            assert_eq!(
+                plan,
+                bson::Bson::Document(bson::doc! {
+                    canonical:["$description", {"$const":2}, {"$const":11}]
+                })
+            );
+        }
+    }
+
+    #[test]
     fn canonical_expressions_match_reference_bson() {
         let mut differences = Vec::new();
         for (index, line) in include_str!("../tests/fixtures/planner_canonical_expression.tsv")

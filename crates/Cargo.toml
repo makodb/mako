@@ -49,6 +49,11 @@ lto = false
 [profile.dev.package.sha2]
 opt-level = 3
 
+# Unoptimized QuickJS C frames exhaust the JavaScript stack before the
+# BSON depth check can report a cyclic value in the MongoDB tests.
+[profile.test.package.rquickjs-sys]
+opt-level = 2
+
 # raft-host depends on srpc (whose Lion runtime names
 # vstd from Verus's git repository) and on raft-core (Verus's crates.io release).
 # mako-runtime, mako-rocksdb and mako-storage-api also depend on src/cluster

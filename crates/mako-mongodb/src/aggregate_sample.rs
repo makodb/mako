@@ -31,7 +31,23 @@ pub(super) fn match_filter(filter: &Document) -> Result<Cow<'_, Document>> {
     Ok(Cow::Owned(doc! {"$and": [rest, selection]}))
 }
 
-pub(super) fn parse(operand: &Bson, allow_disk: bool) -> Result<Sorting> {
+/// An empty draw has no random keys and needs no sorter. Only recognize a
+/// complete specification here so other fields still go through validation.
+pub(super) fn parse_stage(operand: &Bson, allow_disk: bool) -> Result<Option<Box<Sorting>>> {
+    if let Some(size) = operand
+        .as_document()
+        .filter(|spec| spec.len() == 1)
+        .and_then(|spec| spec.get("size"))
+    {
+        if numeric_integer(size)? == Some(0) {
+            return Ok(None);
+        }
+    }
+    parse(operand, allow_disk).map(|sort| Some(Box::new(sort)))
+}
+
+// The random-key sorter only handles positive draws.
+fn parse(operand: &Bson, allow_disk: bool) -> Result<Sorting> {
     let spec = operand.as_document().ok_or_else(|| {
         Error::new(
             28745,
@@ -50,20 +66,27 @@ pub(super) fn parse(operand: &Bson, allow_disk: bool) -> Result<Sorting> {
             Error::new(
                 28746,
                 "Location28746",
-                "size argument to $sample must be an integer",
+                if matches!(value, Bson::Double(_) | Bson::Decimal128(_)) {
+                    "size argument to $sample must be an integer"
+                } else {
+                    "size argument to $sample must be a number"
+                },
             )
         })?;
-        if number <= 0 {
+        if number < 0 {
             return Err(Error::new(
                 28747,
                 "Location28747",
-                "size argument to $sample must be positive",
+                "size argument to $sample must not be negative",
             ));
         }
         size = Some(number as u64);
     }
     let size = size
         .ok_or_else(|| Error::new(28749, "Location28749", "$sample stage must specify a size"))?;
+    if size == 0 {
+        return Err(Error::bad_value("a sample sorter requires a positive size"));
+    }
     // Keys are supplied directly. The sort direction never reads a user field.
     let mut sorter = Sorting::parse(&Bson::Document(bson::doc! {"randVal": -1}), allow_disk)?;
     sorter.top = Some(size);
@@ -106,6 +129,37 @@ mod tests {
                 .unwrap()
                 .top,
             Some(3)
+        );
+    }
+
+    #[test]
+    fn empty_sample_skips_the_producer_and_finishes_downstream_stages() {
+        use crate::aggregate::Pipeline;
+        use crate::expression::Context;
+        for size in [
+            Bson::Int32(0),
+            Bson::Int64(0),
+            Bson::Double(-0.0),
+            Bson::Decimal128("0.00".parse().unwrap()),
+        ] {
+            let stages = [
+                doc! {"$sort": {"weight": 1}}.into(),
+                doc! {"$sample": {"size": size}}.into(),
+                doc! {"$facet": {"totals": [{"$count": "selected"}]}}.into(),
+            ];
+            let mut pipeline =
+                Pipeline::parse_external(&stages, &Context::default(), false).unwrap();
+            assert!(!pipeline.needs_input());
+            let (rows, more) = pipeline
+                .page_external(8, || panic!("read before empty draw"))
+                .unwrap();
+            assert_eq!(rows, [doc! {"totals": []}]);
+            assert!(!more);
+        }
+        let invalid = doc! {"size": 0, "unexpected": false};
+        assert_eq!(
+            parse_stage(&invalid.into(), true).err().unwrap().code,
+            28748
         );
     }
 

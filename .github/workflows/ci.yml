@@ -221,6 +221,8 @@ jobs:
         run: |
           bash scripts/mongodb_in_container.sh python3 -Bu tests/mongodb/distributed/run_upstream.py \
             --rust-jobs 2 --report mongodb-report.json
+      - name: Check MongoDB 8.0.38 library regressions
+        run: bash scripts/mongodb_in_container.sh bash scripts/test_mongodb.sh regressions
       - name: Retain case results and skip reasons
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
